@@ -16,7 +16,9 @@ export default function Visualizer({
   secondaryColor,
   analyserRef,
   posterRef,
+  burnRef,
   rippleMapRef,
+  rippleTurbRef,
   bpm = 118,
   energy = 0.82,
   currentTime = 0
@@ -56,24 +58,27 @@ export default function Visualizer({
     let beatImpulse = 0;
     let phase = 0;
     let lastBeatIndex = -1;
-    let smoothPosterScale = 1.05;
+    let smoothPosterScale = 1.06;
     let smoothPosterX = 0;
     let smoothPosterY = 0;
+    let smoothFoldX = 0;
+    let smoothFoldY = 0;
     let smoothRipple = 0;
+    let smoothBurn = 0;
     let mixLevel = 0;
     let continuousTime = stateRef.current.currentTime || 0;
     let lastFrameTime = performance.now();
     let rafId = null;
 
-    const particles = Array.from({ length: 96 }, (_, i) => {
+    const particles = Array.from({ length: 100 }, (_, i) => {
       const layer = i % 3;
       return {
         x: (i * 0.0173 + 0.02) % 1,
         y: (i * 0.0391 + 0.08) % 1,
-        swayAmp: 0.0003 + (i % 5) * 0.00012,
+        swayAmp: 0.00032 + (i % 5) * 0.00012,
         swayOffset: i * 0.65,
-        baseSpeed: layer === 0 ? 0.0002 : layer === 1 ? 0.00046 : 0.00078,
-        r: layer === 0 ? 4.2 + (i % 4) * 1.8 : layer === 1 ? 1.8 + (i % 3) * 0.7 : 1.0 + (i % 2) * 0.55,
+        baseSpeed: layer === 0 ? 0.00022 : layer === 1 ? 0.00048 : 0.0008,
+        r: layer === 0 ? 4.4 + (i % 4) * 1.8 : layer === 1 ? 1.8 + (i % 3) * 0.7 : 1.0 + (i % 2) * 0.55,
         layer,
         twinkleOffset: i * 0.55
       };
@@ -91,18 +96,18 @@ export default function Visualizer({
     resize();
     window.addEventListener("resize", resize);
 
-    function drawSilkWave(w, baseY, amp, freq, speedOffset, color, alpha, lineWidth) {
+    function drawSilkWave(w, baseY, amp, freq, speedOffset, color, alpha, lineWidth, fillGlow = false) {
       ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
-      ctx.shadowBlur = 10;
+      ctx.shadowColor = hexToRgba(color, 0.75);
+      ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.lineWidth = lineWidth;
       ctx.strokeStyle = hexToRgba(color, alpha);
 
-      const startX = w * 0.05;
-      const endX = w * 0.95;
+      const startX = w * 0.04;
+      const endX = w * 0.96;
       const span = endX - startX;
-      const steps = 104;
+      const steps = 110;
 
       for (let i = 0; i <= steps; i += 1) {
         const norm = i / steps;
@@ -118,6 +123,17 @@ export default function Visualizer({
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
+
+      if (fillGlow) {
+        ctx.lineTo(endX, baseY + 42);
+        ctx.lineTo(startX, baseY + 42);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, baseY - amp, 0, baseY + 42);
+        grad.addColorStop(0, hexToRgba(color, alpha * 0.22));
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -130,6 +146,7 @@ export default function Visualizer({
       if (reducedMotion) {
         if (posterRef?.current) posterRef.current.style.transform = "scale(1.04)";
         if (rippleMapRef?.current) rippleMapRef.current.setAttribute("scale", "0");
+        if (burnRef?.current) burnRef.current.style.opacity = "0";
         return;
       }
 
@@ -181,9 +198,9 @@ export default function Visualizer({
         const snareCurve = Math.exp(-halfBeatFrac * 5.8) * 0.55;
         const phraseMod = 0.72 + 0.28 * Math.sin(continuousTime * 0.45);
 
-        low = Math.min(1, (0.18 + 0.78 * kickCurve) * songEnergy * phraseMod);
-        mid = Math.min(1, (0.16 + 0.55 * snareCurve + 0.2 * Math.sin(beatFloat * Math.PI)) * songEnergy);
-        high = Math.min(1, (0.14 + 0.52 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy);
+        low = (0.18 + 0.78 * kickCurve) * songEnergy * phraseMod;
+        mid = (0.16 + 0.55 * snareCurve + 0.2 * Math.sin(beatFloat * Math.PI)) * songEnergy;
+        high = (0.14 + 0.52 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy;
       }
 
       const onset = Math.max(0, low - prevLow);
@@ -193,7 +210,7 @@ export default function Visualizer({
         lastBeatIndex = beatIndex;
         beatImpulse = Math.min(1, Math.max(beatImpulse, 0.45 + songEnergy * 0.55));
         if (beatIndex % 2 === 0) {
-          shockwaves.push({ r: 14, alpha: 0.42 * songEnergy, speed: 3.2 + songEnergy * 3.2 });
+          shockwaves.push({ r: 14, alpha: 0.48 * songEnergy, speed: 3.4 + songEnergy * 3.4 });
         }
       } else {
         beatImpulse *= 0.91;
@@ -206,15 +223,29 @@ export default function Visualizer({
       const tempoFactor = songBpm / 114;
       phase += playing ? (0.02 + smoothMid * 0.052 + beatImpulse * 0.028) * tempoFactor : 0.003;
 
-      // Watery bass ripple distortion + smooth damped-spring shake on poster
+      // 1. Watery ripple distortion on poster
       if (rippleMapRef?.current) {
-        const targetRipple = playing ? (beatImpulse * 14 + smoothLow * 8) * songEnergy : 0;
+        const targetRipple = playing ? (beatImpulse * 16 + smoothLow * 10) * songEnergy : 0;
         smoothRipple += (targetRipple - smoothRipple) * 0.14;
         rippleMapRef.current.setAttribute("scale", smoothRipple.toFixed(2));
       }
+      if (rippleTurbRef?.current && playing) {
+        const fx = 0.011 + Math.sin(phase * 0.4) * 0.003;
+        const fy = 0.02 + Math.cos(phase * 0.35) * 0.004;
+        rippleTurbRef.current.setAttribute("baseFrequency", `${fx.toFixed(4)} ${fy.toFixed(4)}`);
+      }
 
+      // 2. Film-Burn / Solar Flare overlay on beat drops
+      if (burnRef?.current) {
+        const targetBurn = playing ? Math.min(0.68, (beatImpulse * 0.45 + smoothLow * 0.28) * songEnergy) : 0;
+        smoothBurn += (targetBurn - smoothBurn) * 0.12;
+        burnRef.current.style.opacity = smoothBurn.toFixed(3);
+        const burnScale = 1 + smoothBurn * 0.15;
+        burnRef.current.style.transform = `scale(${burnScale.toFixed(3)})`;
+      }
+
+      // 3. BPM-locked 3D Fold + Motion Poster Shake
       if (posterRef?.current) {
-        // BPM-locked motion poster: rhythmic sway, Ken Burns breathing, and beat pulse zoom
         const slowDriftX = Math.sin(beatFloat * Math.PI * 0.25) * (playing ? 7.5 : 3.5);
         const slowDriftY = Math.cos(beatFloat * Math.PI * 0.5) * (playing ? 5.0 : 2.5);
         const beatBounce = playing ? (smoothLow * 6.0 + beatImpulse * 4.5) * (0.65 + songEnergy * 0.4) : 0;
@@ -222,29 +253,34 @@ export default function Visualizer({
         const targetX = slowDriftX + (playing ? Math.sin(beatFloat * Math.PI * 0.5) * beatBounce : 0);
         const targetY = slowDriftY + (playing ? Math.cos(beatFloat * Math.PI) * (beatBounce * 0.85) : 0);
         const targetScale = playing
-          ? 1.055 + smoothLow * 0.028 + beatImpulse * 0.015
+          ? 1.06 + smoothLow * 0.03 + beatImpulse * 0.016
           : 1.045 + Math.sin(now * 0.0008) * 0.005;
+
+        const targetFoldX = playing ? Math.sin(beatFloat * Math.PI * 0.25) * (2.2 * songEnergy) : 0;
+        const targetFoldY = playing ? Math.cos(beatFloat * Math.PI * 0.5) * (2.6 * songEnergy) : 0;
 
         smoothPosterX += (targetX - smoothPosterX) * 0.085;
         smoothPosterY += (targetY - smoothPosterY) * 0.085;
         smoothPosterScale += (targetScale - smoothPosterScale) * 0.08;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.08;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.08;
 
-        posterRef.current.style.transform = `translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
+        posterRef.current.style.transform = `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
 
       const baseY = h - (w < 640 ? 132 : 126);
 
-      // 1. Sub-bass atmospheric bloom & midrange vertical light-curtain glow
+      // Sub-bass atmospheric bloom
       if (smoothLow > 0.02) {
-        const radius = Math.max(w, h) * (0.24 + smoothLow * 0.22 + beatImpulse * 0.08);
+        const radius = Math.max(w, h) * (0.26 + smoothLow * 0.24 + beatImpulse * 0.1);
         const grad = ctx.createRadialGradient(w * 0.5, baseY, 8, w * 0.5, baseY, radius);
-        grad.addColorStop(0, hexToRgba(primary, (0.16 + smoothLow * 0.24) * mixLevel));
+        grad.addColorStop(0, hexToRgba(primary, (0.18 + smoothLow * 0.26) * mixLevel));
         grad.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
       }
 
-      // 2. Beat-triggered expanding shockwave rings
+      // Beat-triggered expanding shockwave rings
       for (let i = shockwaves.length - 1; i >= 0; i -= 1) {
         const sw = shockwaves[i];
         sw.r += sw.speed;
@@ -255,20 +291,20 @@ export default function Visualizer({
         }
         ctx.save();
         ctx.beginPath();
-        ctx.ellipse(w * 0.5, baseY, sw.r * 2.2, sw.r * 0.45, 0, 0, Math.PI * 2);
+        ctx.ellipse(w * 0.5, baseY, sw.r * 2.3, sw.r * 0.48, 0, 0, Math.PI * 2);
         ctx.strokeStyle = hexToRgba(primary, sw.alpha * mixLevel);
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.restore();
       }
 
-      // 3. Four layered silk harmonic waves
-      drawSilkWave(w, baseY, (8 + smoothLow * 40 + beatImpulse * 12) * mixLevel, 1.4, 1.0, primary, 0.78 + smoothLow * 0.22, 2.6);
-      drawSilkWave(w, baseY, (6 + smoothMid * 30) * mixLevel, 2.6, -1.35, secondary, 0.68 + smoothMid * 0.28, 1.9);
-      drawSilkWave(w, baseY, (4 + smoothHigh * 24) * mixLevel, 4.4, 1.9, "#ffffff", 0.58 + smoothHigh * 0.38, 1.3);
-      drawSilkWave(w, baseY - 6, (4 + smoothLow * 16) * mixLevel, 0.9, 0.65, primary, 0.35 + beatImpulse * 0.3, 1.0);
+      // Aurora-filled primary wave + 3 harmonic silk ribbons
+      drawSilkWave(w, baseY, (10 + smoothLow * 44 + beatImpulse * 14) * mixLevel, 1.4, 1.0, primary, 0.85 + smoothLow * 0.15, 2.8, true);
+      drawSilkWave(w, baseY, (7 + smoothMid * 32) * mixLevel, 2.6, -1.35, secondary, 0.72 + smoothMid * 0.28, 2.0);
+      drawSilkWave(w, baseY, (5 + smoothHigh * 26) * mixLevel, 4.4, 1.9, "#ffffff", 0.62 + smoothHigh * 0.38, 1.4);
+      drawSilkWave(w, baseY - 6, (5 + smoothLow * 18) * mixLevel, 0.9, 0.65, primary, 0.4 + beatImpulse * 0.35, 1.1);
 
-      // 4. 96 Organic swaying particles
+      // 100 Organic swaying particles
       const speedMult = playing ? (0.65 + smoothMid * 2.7 + beatImpulse * 5.8) * tempoFactor : 0.16;
       particles.forEach((p, idx) => {
         p.y -= p.baseSpeed * speedMult;
@@ -283,21 +319,21 @@ export default function Visualizer({
         const twinkle = 0.55 + 0.45 * Math.sin(phase * 1.4 + p.twinkleOffset);
         const radius = p.r * (0.88 + smoothHigh * 0.75 + beatImpulse * 0.65);
         const pColor = idx % 3 === 0 ? "#ffffff" : idx % 2 === 0 ? secondary : primary;
-        const layerAlpha = p.layer === 0 ? 0.22 : p.layer === 1 ? 0.62 : 0.9;
+        const layerAlpha = p.layer === 0 ? 0.22 : p.layer === 1 ? 0.64 : 0.92;
         const finalAlpha = layerAlpha * (playing ? 0.55 + smoothHigh * 0.35 + beatImpulse * 0.2 : 0.28) * twinkle;
 
         ctx.save();
         if (p.layer === 2 && playing) {
-          const tailLen = 8 + beatImpulse * 16 + smoothHigh * 12;
-          const tailGrad = ctx.createLinearGradient(px, py, px - sway * 600, py + tailLen);
-          tailGrad.addColorStop(0, hexToRgba(pColor, finalAlpha * 0.85));
+          const tailLen = 9 + beatImpulse * 18 + smoothHigh * 12;
+          const tailGrad = ctx.createLinearGradient(px, py, px - sway * 620, py + tailLen);
+          tailGrad.addColorStop(0, hexToRgba(pColor, finalAlpha * 0.88));
           tailGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
           ctx.strokeStyle = tailGrad;
-          ctx.lineWidth = Math.max(1, radius * 0.9);
+          ctx.lineWidth = Math.max(1, radius * 0.95);
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(px, py);
-          ctx.lineTo(px - sway * 600, py + tailLen);
+          ctx.lineTo(px - sway * 620, py + tailLen);
           ctx.stroke();
         }
 
@@ -310,8 +346,8 @@ export default function Visualizer({
           ctx.arc(px, py, radius * 2.2, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          ctx.shadowColor = hexToRgba(pColor, 0.8);
-          ctx.shadowBlur = 10;
+          ctx.shadowColor = hexToRgba(pColor, 0.85);
+          ctx.shadowBlur = 11;
           ctx.beginPath();
           ctx.arc(px, py, radius, 0, Math.PI * 2);
           ctx.fillStyle = hexToRgba(pColor, finalAlpha);
@@ -326,7 +362,7 @@ export default function Visualizer({
       window.removeEventListener("resize", resize);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [analyserRef, posterRef, rippleMapRef]);
+  }, [analyserRef, posterRef, burnRef, rippleMapRef, rippleTurbRef]);
 
   return <canvas ref={canvasRef} className="audio-visualizer" aria-hidden="true" />;
 }

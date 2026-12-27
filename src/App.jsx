@@ -133,7 +133,9 @@ export default function App() {
   });
 
   const posterRef = useRef(null);
+  const burnRef = useRef(null);
   const rippleMapRef = useRef(null);
+  const rippleTurbRef = useRef(null);
   const ytCacheRef = useRef({});
   const ytHostRef = useRef(null);
   const ytPlayerRef = useRef(null);
@@ -735,6 +737,7 @@ export default function App() {
         <defs>
           <filter id="water-ripple">
             <feTurbulence
+              ref={rippleTurbRef}
               type="fractalNoise"
               baseFrequency="0.012 0.022"
               numOctaves="2"
@@ -753,7 +756,7 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Full-screen clear poster with zero dark overlays */}
+      {/* Full-screen clear poster with water, burn, and 3D fold effects */}
       <div className="poster-stage" aria-hidden="true">
         <img
           ref={posterRef}
@@ -773,16 +776,19 @@ export default function App() {
           }}
           onError={() => setPosterFallback(true)}
         />
+        <div ref={burnRef} className="film-burn-layer" />
       </div>
 
-      {/* Audio-reactive layered cinema waves + BPM motion poster + watery ripple */}
+      {/* Audio-reactive visualizer + water/burn/fold poster effects */}
       <Visualizer
         isPlaying={isPlaying}
         primaryColor={palette.primary}
         secondaryColor={palette.secondary}
         analyserRef={analyserRef}
         posterRef={posterRef}
+        burnRef={burnRef}
         rippleMapRef={rippleMapRef}
+        rippleTurbRef={rippleTurbRef}
         bpm={currentTrack?.bpm || 118}
         energy={currentTrack?.energy ?? 0.82}
         currentTime={currentTime}
@@ -840,9 +846,6 @@ export default function App() {
                   />
                 ))}
               </div>
-              <span className="sig-label">
-                {currentTrack.bpm || 118} BPM &middot; {(currentTrack.energy ?? 0.8) >= 0.9 ? "HIGH ENERGY" : (currentTrack.energy ?? 0.8) >= 0.75 ? "UPBEAT" : "GROOVE"}
-              </span>
             </div>
           ) : null}
 
