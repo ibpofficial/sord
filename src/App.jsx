@@ -2,24 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PLAYLISTS, extractYouTubeId } from "./data/playlists.js";
 import Visualizer from "./components/Visualizer.jsx";
 
-const DEFAULT_EQ = {
-  preset: "Default",
-  bands: [0, 0, 0, 0, 0, 0], // 60Hz, 170Hz, 400Hz, 1kHz, 3kHz, 10kHz
-  bassBoost: 0,
-  reverb: 0,
-  preamp: 0
-};
+function getSongSignatureBars(track) {
+  if (!track) return [40, 70, 55, 85, 45];
+  const seedStr = `${track.id}-${track.title}`;
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) % 997;
+  }
+  const energy = track.energy ?? 0.8;
+  return [0, 1, 2, 3, 4].map((idx) => {
+    const val = ((hash + idx * 137) % 65) + 30;
+    return Math.min(100, Math.round(val * (0.75 + energy * 0.35)));
+  });
+}
 
-const EQ_BAND_LABELS = ["60 Hz", "170 Hz", "400 Hz", "1 kHz", "3 kHz", "10 kHz"];
-const EQ_FREQS = [60, 170, 400, 1000, 3000, 10000];
-
-const EQ_PRESETS = {
-  Default: { bands: [0, 0, 0, 0, 0, 0], bassBoost: 0, reverb: 0, preamp: 0 },
-  "Bollywood Bass": { bands: [6, 5, 1, 0, 2, 4], bassBoost: 6, reverb: 15, preamp: 1 },
-  "Cinema Hall": { bands: [4, 2, -1, 1, 3, 5], bassBoost: 3, reverb: 45, preamp: 0 },
-  "Vocal Clarity": { bands: [-2, -1, 1, 4, 5, 3], bassBoost: 0, reverb: 10, preamp: 1 },
-  "Late Night": { bands: [3, 2, 0, -1, 1, 2], bassBoost: 2, reverb: 20, preamp: -2 }
-};
+function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
   const total = Math.floor(sec);
   const mins = Math.floor(total / 60);
@@ -123,8 +120,6 @@ export default function App() {
   const [isMuted, setIsMuted] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(true);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [isEqOpen, setIsEqOpen] = useState(false);
-  const [eq, setEq] = useState(DEFAULT_EQ);
   const [status, setStatus] = useState({ message: "", isError: false, externalUrl: "" });
   const [posterFallback, setPosterFallback] = useState(false);
   const [isPosterSwitching, setIsPosterSwitching] = useState(false);
@@ -153,12 +148,6 @@ export default function App() {
   const audioRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
-  const eqNodesRef = useRef({
-    preamp: null,
-    bands: [],
-    bassBoost: null,
-    reverbGain: null
-  });
 
   const currentTrack = queue[queueIndex] || null;
   currentTrackRef.current = currentTrack;
@@ -240,66 +229,34 @@ export default function App() {
   }, []);
 
   const activePoster = useMemo(() => {
-    if (!activePlaylist) return "/posters/noir.svg";
-    if (posterFallback || !currentTrack) return activePlaylist.poster;
-    if (currentTrack.posterUrl) return currentTrack.posterUrl;
-    if (detectedPoster) return detectedPoster;
+    if (!activePlaylist) return "/posters/ironman-poster.jpg";
+    if (posterFallback) return "/posters/ironman-poster.jpg";
     return activePlaylist.poster;
-  }, [activePlaylist, currentTrack, detectedPoster, posterFallback]);
+  }, [activePlaylist, posterFallback]);
 
-  // Automatically detect high-res / 4K artwork for the current song when no manual posterUrl is set
+  // Pre-fetch the next 2 tracks' YouTube IDs so clicking Next has 0 delay
   useEffect(() => {
-    if (!currentTrack || currentTrack.posterUrl) {
-      setDetectedPoster("");
-      return undefined;
-    }
-
+    if (!queue.length) return undefined;
     let cancelled = false;
-    setDetectedPoster("");
+    const lookahead = [queue[(queueIndex + 1) % queue.length], queue[(queueIndex + 2) % queue.length]];
 
-    function probeImageWidth(url) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => resolve(img.naturalWidth >= 1000 ? url : "");
-        img.onerror = () => resolve("");
-        img.src = url;
-      });
-    }
-
-    async function findBestWallpaper() {
-      // 1. Try YouTube maxresdefault (1280x720 widescreen)
-      if (currentYouTubeId) {
-        const ytMax = `https://i.ytimg.com/vi/${currentYouTubeId}/maxresdefault.jpg`;
-        const validYt = await probeImageWidth(ytMax);
-        if (!cancelled && validYt) {
-          setDetectedPoster(validYt);
-          return;
-        }
-      }
-
-      // 2. Try iTunes 3000x3000 (4K-class) soundtrack artwork by song title
-      try {
-        const query = encodeURIComponent(currentTrack.title);
-        const res = await fetch(`https://itunes.apple.com/search?term=${query}&media=music&entity=song&limit=1`);
-        if (res.ok) {
-          const data = await res.json();
-          const art = data?.results?.[0]?.artworkUrl100;
-          if (art && !cancelled) {
-            const ultraHd = art.replace(/100x100bb\.\w+$/, "3000x3000bb.jpg");
-            setDetectedPoster(ultraHd);
-            return;
+    lookahead.forEach((tr) => {
+      if (!tr || extractYouTubeId(tr.youtubeUrl) || ytCacheRef.current[tr.id]) return;
+      const term = tr.artist ? `${tr.title} ${tr.artist}` : tr.title;
+      fetch(`/.netlify/functions/yt-search?q=${encodeURIComponent(term)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!cancelled && data?.videoId) {
+            ytCacheRef.current[tr.id] = data.videoId;
           }
-        }
-      } catch {
-        // Ignore network/CORS lookup errors and keep playlist fallback poster
-      }
-    }
+        })
+        .catch(() => {});
+    });
 
-    findBestWallpaper();
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, currentYouTubeId]);
+  }, [queue, queueIndex]);
 
   const stopYtPolling = useCallback(() => {
     if (ytTimerRef.current) {
@@ -376,11 +333,8 @@ export default function App() {
     }, stepMs);
   }, []);
 
-  const handleNext = useCallback(async () => {
+  const handleNext = useCallback(() => {
     if (!activePlaylist || queue.length === 0) return;
-    setIsPosterSwitching(true);
-    await fadeOutCurrentAudio();
-    setPosterFallback(false);
     setCurrentTime(0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
@@ -395,14 +349,13 @@ export default function App() {
       setQueueIndex((prev) => prev + 1);
     }
     pendingPlayRef.current = true;
-    window.setTimeout(() => setIsPosterSwitching(false), 320);
-  }, [activePlaylist, queue.length, queueIndex, shuffleOn, fadeOutCurrentAudio]);
+  }, [activePlaylist, queue.length, queueIndex, shuffleOn]);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
   }, [handleNext]);
 
-  const handlePrevious = useCallback(async () => {
+  const handlePrevious = useCallback(() => {
     if (!activePlaylist || queue.length === 0) return;
     if (currentTime > 3) {
       setCurrentTime(0);
@@ -413,16 +366,12 @@ export default function App() {
       }
       return;
     }
-    setIsPosterSwitching(true);
-    await fadeOutCurrentAudio();
-    setPosterFallback(false);
     setCurrentTime(0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
     setQueueIndex((prev) => (prev - 1 + queue.length) % queue.length);
     pendingPlayRef.current = true;
-    window.setTimeout(() => setIsPosterSwitching(false), 320);
-  }, [activePlaylist, queue.length, currentTime, currentYouTubeId, fadeOutCurrentAudio]);
+  }, [activePlaylist, queue.length, currentTime, currentYouTubeId]);
 
   const handleToggleShuffle = useCallback(() => {
     if (!activePlaylist) return;
@@ -467,50 +416,10 @@ export default function App() {
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 256;
           const src = ctx.createMediaElementSource(audioRef.current);
-
-          const preampNode = ctx.createGain();
-          preampNode.gain.value = Math.pow(10, eq.preamp / 20);
-
-          const bandNodes = EQ_FREQS.map((freq, idx) => {
-            const filter = ctx.createBiquadFilter();
-            filter.type = idx === 0 ? "lowshelf" : idx === EQ_FREQS.length - 1 ? "highshelf" : "peaking";
-            filter.frequency.value = freq;
-            filter.Q.value = 1.1;
-            filter.gain.value = eq.bands[idx];
-            return filter;
-          });
-
-          const bassNode = ctx.createBiquadFilter();
-          bassNode.type = "lowshelf";
-          bassNode.frequency.value = 95;
-          bassNode.gain.value = eq.bassBoost;
-
-          const delayNode = ctx.createDelay(0.5);
-          delayNode.delayTime.value = 0.22;
-          const reverbGain = ctx.createGain();
-          reverbGain.gain.value = (eq.reverb / 100) * 0.35;
-
-          src.connect(preampNode);
-          let chain = preampNode;
-          bandNodes.forEach((node) => {
-            chain.connect(node);
-            chain = node;
-          });
-          chain.connect(bassNode);
-          bassNode.connect(analyser);
-          bassNode.connect(delayNode);
-          delayNode.connect(reverbGain);
-          reverbGain.connect(analyser);
+          src.connect(analyser);
           analyser.connect(ctx.destination);
-
           audioCtxRef.current = ctx;
           analyserRef.current = analyser;
-          eqNodesRef.current = {
-            preamp: preampNode,
-            bands: bandNodes,
-            bassBoost: bassNode,
-            reverbGain
-          };
         }
       }
       if (audioCtxRef.current?.state === "suspended") {
@@ -738,55 +647,6 @@ export default function App() {
     }
   }, [currentTrack, currentYouTubeId, isPlaying, playItunesAudio]);
 
-  // Sync EQ state to live Web Audio DSP nodes
-  useEffect(() => {
-    const ctx = audioCtxRef.current;
-    const nodes = eqNodesRef.current;
-    if (!ctx || !nodes.preamp) return;
-    const now = ctx.currentTime;
-    nodes.preamp.gain.setTargetAtTime(Math.pow(10, eq.preamp / 20), now, 0.02);
-    nodes.bands.forEach((node, idx) => {
-      node.gain.setTargetAtTime(eq.bands[idx] || 0, now, 0.02);
-    });
-    if (nodes.bassBoost) {
-      nodes.bassBoost.gain.setTargetAtTime(eq.bassBoost, now, 0.02);
-    }
-    if (nodes.reverbGain) {
-      nodes.reverbGain.gain.setTargetAtTime((eq.reverb / 100) * 0.35, now, 0.02);
-    }
-  }, [eq]);
-
-  const handleEqBandChange = (index, val) => {
-    const num = parseFloat(val);
-    setEq((prev) => {
-      const nextBands = prev.bands.slice();
-      nextBands[index] = num;
-      return { ...prev, preset: "Custom", bands: nextBands };
-    });
-  };
-
-  const handleApplyPreset = (name) => {
-    const p = EQ_PRESETS[name];
-    if (!p) return;
-    setEq({
-      preset: name,
-      bands: p.bands.slice(),
-      bassBoost: p.bassBoost,
-      reverb: p.reverb,
-      preamp: p.preamp
-    });
-  };
-
-  const handleResetEq = () => {
-    setEq({
-      preset: "Default",
-      bands: DEFAULT_EQ.bands.slice(),
-      bassBoost: 0,
-      reverb: 0,
-      preamp: 0
-    });
-  };
-
   const handleSeek = (e) => {
     const val = parseFloat(e.target.value);
     setCurrentTime(val);
@@ -823,10 +683,8 @@ export default function App() {
     }
   };
 
-  const handleSelectPlaylist = async (pl) => {
+  const handleSelectPlaylist = (pl) => {
     setIsDrawerOpen(false);
-    setIsPosterSwitching(true);
-    await fadeOutCurrentAudio();
     setActivePlaylist(pl);
     setPosterFallback(false);
     setQueue(shuffleTracks(pl.tracks));
@@ -834,22 +692,14 @@ export default function App() {
     setCurrentTime(0);
     setDuration(0);
     pendingPlayRef.current = true;
-    window.setTimeout(() => setIsPosterSwitching(false), 320);
   };
 
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.key === "Escape") {
-        if (isDrawerOpen) {
-          e.preventDefault();
-          setIsDrawerOpen(false);
-          return;
-        }
-        if (isEqOpen) {
-          e.preventDefault();
-          setIsEqOpen(false);
-          return;
-        }
+      if (e.key === "Escape" && isDrawerOpen) {
+        e.preventDefault();
+        setIsDrawerOpen(false);
+        return;
       }
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -870,7 +720,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isDrawerOpen, isEqOpen, togglePlayPause, handleNext, handlePrevious]);
+  }, [isDrawerOpen, togglePlayPause, handleNext, handlePrevious]);
 
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
@@ -925,7 +775,7 @@ export default function App() {
         />
       </div>
 
-      {/* Audio-reactive layered cinema waves + bass shake + watery ripple */}
+      {/* Audio-reactive layered cinema waves + BPM motion poster + watery ripple */}
       <Visualizer
         isPlaying={isPlaying}
         primaryColor={palette.primary}
@@ -976,7 +826,25 @@ export default function App() {
           >
             {currentTrack ? currentTrack.title : "No Track Selected"}
           </h1>
-          {currentTrack?.artist ? <p className="poster-subtitle">{currentTrack.artist}</p> : null}
+          {currentTrack ? (
+            <div className="song-signature" aria-hidden="true">
+              <div className="sig-bars">
+                {getSongSignatureBars(currentTrack).map((hPct, idx) => (
+                  <span
+                    key={idx}
+                    className="sig-bar"
+                    style={{
+                      height: `${isPlaying ? hPct : Math.round(hPct * 0.6)}%`,
+                      backgroundColor: idx % 2 === 0 ? palette.primary : "#ffffff"
+                    }}
+                  />
+                ))}
+              </div>
+              <span className="sig-label">
+                {currentTrack.bpm || 118} BPM &middot; {(currentTrack.energy ?? 0.8) >= 0.9 ? "HIGH ENERGY" : (currentTrack.energy ?? 0.8) >= 0.75 ? "UPBEAT" : "GROOVE"}
+              </span>
+            </div>
+          ) : null}
 
           {status.message ? (
             <div className={`status-banner ${status.isError ? "is-error" : ""}`} role="status">
@@ -1082,7 +950,7 @@ export default function App() {
               title={shuffleOn ? "Random On" : "Random Off"}
               onClick={handleToggleShuffle}
             >
-              <svg className="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
               </svg>
             </button>
@@ -1095,7 +963,7 @@ export default function App() {
               title="Previous song (Left Arrow)"
               onClick={handlePrevious}
             >
-              <svg className="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M19 18l-9-6 9-6v12z" fill="currentColor" stroke="none" />
                 <path d="M5 6v12" />
               </svg>
@@ -1104,27 +972,20 @@ export default function App() {
             <button
               type="button"
               className={`play-btn ${isPlaying ? "is-playing" : ""}`}
-              style={
-                isPlaying
-                  ? {
-                    borderColor: palette.primary,
-                    boxShadow: `0 0 24px ${palette.primary}66, inset 0 1px 0 rgba(255,255,255,0.4)`
-                  }
-                  : undefined
-              }
+              style={isPlaying ? { color: palette.primary } : undefined}
               disabled={!currentTrack}
               aria-label={isPlaying ? "Pause" : "Play"}
               title={isPlaying ? "Pause (Space)" : "Play (Space)"}
               onClick={togglePlayPause}
             >
               {isPlaying ? (
-                <svg className="icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                  <rect x="6.5" y="5" width="3.5" height="14" rx="1" />
-                  <rect x="14" y="5" width="3.5" height="14" rx="1" />
+                <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
+                  <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
                 </svg>
               ) : (
-                <svg className="icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                  <path d="M8.5 5.2a.8.8 0 011.24-.67l10.2 6.8a.8.8 0 010 1.34l-10.2 6.8A.8.8 0 018.5 18.8V5.2z" />
+                <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                  <path d="M7.5 4.8a1 1 0 011.54-.84l11.2 7.2a1 1 0 010 1.68l-11.2 7.2A1 1 0 017.5 19.2V4.8z" />
                 </svg>
               )}
             </button>
@@ -1137,7 +998,7 @@ export default function App() {
               title="Next song (Right Arrow)"
               onClick={handleNext}
             >
-              <svg className="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M5 18l9-6-9-6v12z" fill="currentColor" stroke="none" />
                 <path d="M19 6v12" />
               </svg>
@@ -1156,14 +1017,14 @@ export default function App() {
                 onClick={toggleMute}
               >
                 {isMuted || volume === 0 ? (
-                  <svg className="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
                     <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                    <path d="M22 9l-6 6M16 9l6 6" strokeLinecap="round" />
+                    <path d="M22 9l-6 6M16 9l6 6" />
                   </svg>
                 ) : (
-                  <svg className="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
                     <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                    <path d="M15.5 8.5a5 5 0 010 7" strokeLinecap="round" />
+                    <path d="M15.5 8.5a5 5 0 010 7" />
                   </svg>
                 )}
               </button>

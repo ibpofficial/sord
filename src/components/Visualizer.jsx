@@ -181,9 +181,9 @@ export default function Visualizer({
         const snareCurve = Math.exp(-halfBeatFrac * 5.8) * 0.55;
         const phraseMod = 0.72 + 0.28 * Math.sin(continuousTime * 0.45);
 
-        low = (0.18 + 0.78 * kickCurve) * songEnergy * phraseMod;
-        mid = (0.16 + 0.55 * snareCurve + 0.2 * Math.sin(beatFloat * Math.PI)) * songEnergy;
-        high = (0.14 + 0.52 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy;
+        low = Math.min(1, (0.18 + 0.78 * kickCurve) * songEnergy * phraseMod);
+        mid = Math.min(1, (0.16 + 0.55 * snareCurve + 0.2 * Math.sin(beatFloat * Math.PI)) * songEnergy);
+        high = Math.min(1, (0.14 + 0.52 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy);
       }
 
       const onset = Math.max(0, low - prevLow);
@@ -214,19 +214,20 @@ export default function Visualizer({
       }
 
       if (posterRef?.current) {
-        const slowDriftX = Math.sin(now * 0.0006) * 4.5;
-        const slowDriftY = Math.cos(now * 0.00045) * 3.0;
-        const beatBounce = playing ? (smoothLow * 5.2 + beatImpulse * 3.8) * (0.65 + songEnergy * 0.4) : 0;
+        // BPM-locked motion poster: rhythmic sway, Ken Burns breathing, and beat pulse zoom
+        const slowDriftX = Math.sin(beatFloat * Math.PI * 0.25) * (playing ? 7.5 : 3.5);
+        const slowDriftY = Math.cos(beatFloat * Math.PI * 0.5) * (playing ? 5.0 : 2.5);
+        const beatBounce = playing ? (smoothLow * 6.0 + beatImpulse * 4.5) * (0.65 + songEnergy * 0.4) : 0;
 
         const targetX = slowDriftX + (playing ? Math.sin(beatFloat * Math.PI * 0.5) * beatBounce : 0);
         const targetY = slowDriftY + (playing ? Math.cos(beatFloat * Math.PI) * (beatBounce * 0.85) : 0);
         const targetScale = playing
-          ? 1.055 + smoothLow * 0.024 + beatImpulse * 0.012
+          ? 1.055 + smoothLow * 0.028 + beatImpulse * 0.015
           : 1.045 + Math.sin(now * 0.0008) * 0.005;
 
-        smoothPosterX += (targetX - smoothPosterX) * 0.08;
-        smoothPosterY += (targetY - smoothPosterY) * 0.08;
-        smoothPosterScale += (targetScale - smoothPosterScale) * 0.075;
+        smoothPosterX += (targetX - smoothPosterX) * 0.085;
+        smoothPosterY += (targetY - smoothPosterY) * 0.085;
+        smoothPosterScale += (targetScale - smoothPosterScale) * 0.08;
 
         posterRef.current.style.transform = `translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
