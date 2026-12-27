@@ -26,7 +26,7 @@ export const PLAYLISTS = [
     id: "featured-reel",
     name: "Featured Reel",
     description: "Curated cinema soundtrack.",
-    poster: "https://images.hdqwalls.com/download/iron-man-mechanical-avenger-co-1366x768.jpg",
+    poster: "/posters/ironman-poster.jpg",
     accentHex: "#e5a93c",
     tracks: [
       {
