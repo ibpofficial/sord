@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="sol-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a0f0a"/>
+      <stop offset="48%" stop-color="#5c2814"/>
+      <stop offset="78%" stop-color="#b85b24"/>
+      <stop offset="100%" stop-color="#140c09"/>
+    </linearGradient>
+    <radialGradient id="sol-sun" cx="50%" cy="46%" r="34%">
+      <stop offset="0%" stop-color="#ffefc7" stop-opacity="1"/>
+      <stop offset="30%" stop-color="#e5a93c" stop-opacity="0.72"/>
+      <stop offset="65%" stop-color="#b85b24" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1a0f0a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sol-sky)"/>
+  <rect width="1600" height="900" fill="url(#sol-sun)"/>
+  <!-- Eclipse disc -->
+  <circle cx="800" cy="410" r="148" fill="#f7dba1" opacity="0.92"/>
+  <circle cx="800" cy="410" r="134" fill="#180d09"/>
+  <circle cx="800" cy="410" r="154" fill="none" stroke="#ffefc7" stroke-width="3" opacity="0.5"/>
+  <!-- Desert ridge layers -->
+  <path d="M0 620 Q360 540 720 605 T1600 570 L1600 900 L0 900 Z" fill="#2a130b"/>
+  <path d="M0 695 Q480 625 940 705 T1600 660 L1600 900 L0 900 Z" fill="#180b07"/>
+  <path d="M0 780 Q520 735 1100 795 T1600 755 L1600 900 L0 900 Z" fill="#0d0705"/>
+</svg>

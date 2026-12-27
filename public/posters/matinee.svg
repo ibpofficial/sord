@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="mat-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19080c"/>
+      <stop offset="50%" stop-color="#3c1018"/>
+      <stop offset="100%" stop-color="#0b0608"/>
+    </linearGradient>
+    <linearGradient id="mat-beam" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#f7e8c8" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#e5a93c" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0b0608" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#mat-bg)"/>
+  <!-- Theater curtain folds -->
+  <path d="M0 0 L280 0 C250 320 290 620 240 900 L0 900 Z" fill="#2a0a11"/>
+  <path d="M1600 0 L1320 0 C1350 320 1310 620 1360 900 L1600 900 Z" fill="#2a0a11"/>
+  <path d="M0 0 L140 0 C120 340 160 640 120 900 L0 900 Z" fill="#1b060a"/>
+  <path d="M1600 0 L1460 0 C1480 340 1440 640 1480 900 L1600 900 Z" fill="#1b060a"/>
+  <!-- Cinema projector cone -->
+  <polygon points="800,60 420,900 1180,900" fill="url(#mat-beam)"/>
+  <!-- Screen frame -->
+  <rect x="440" y="210" width="720" height="405" rx="4" fill="#12090c" stroke="#e5a93c" stroke-opacity="0.28" stroke-width="2"/>
+  <circle cx="800" cy="412" r="95" fill="none" stroke="#f4f1ea" stroke-opacity="0.24" stroke-width="2"/>
+  <circle cx="800" cy="412" r="52" fill="#e5a93c" fill-opacity="0.16"/>
+</svg>
