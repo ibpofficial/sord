@@ -257,8 +257,8 @@ export default function Visualizer({
       drawSilkWave(w, baseY, 5 + smoothHigh * 22, 4.4, 1.9, "#ffffff", 0.58 + smoothHigh * 0.38, 1.3);
       drawSilkWave(w, baseY - 6, 4 + smoothLow * 16, 0.9, 0.65, primary, 0.35 + beatImpulse * 0.3, 1.0);
 
-      // 4. 88 Beat-locked multi-layer particles
-      const speedMult = playing ? (0.7 + smoothMid * 2.6 + beatImpulse * 5.5) * tempoFactor : 0.12;
+      // 4. 88 Beat-locked multi-layer particles with glowing embers & spark trails
+      const speedMult = playing ? (0.75 + smoothMid * 2.8 + beatImpulse * 5.8) * tempoFactor : 0.14;
       particles.forEach((p, idx) => {
         p.y -= p.baseSpeed * speedMult;
         p.x += p.vx * (playing ? 1 + smoothHigh * 2.8 : 0.2);
@@ -266,22 +266,37 @@ export default function Visualizer({
         if (p.x < 0) p.x = 1;
         if (p.x > 1) p.x = 0;
 
+        const px = p.x * w;
+        const py = p.y * h;
         const twinkle = 0.55 + 0.45 * Math.sin(phase * 1.5 + p.twinkleOffset);
-        const radius = p.r * (0.85 + smoothHigh * 0.7 + beatImpulse * 0.6);
+        const radius = p.r * (0.9 + smoothHigh * 0.75 + beatImpulse * 0.65);
         const pColor = idx % 3 === 0 ? "#ffffff" : idx % 2 === 0 ? secondary : primary;
-        const layerAlpha = p.layer === 0 ? 0.22 : p.layer === 1 ? 0.55 : 0.8;
+        const layerAlpha = p.layer === 0 ? 0.24 : p.layer === 1 ? 0.6 : 0.88;
+        const finalAlpha = layerAlpha * (playing ? 0.52 + smoothHigh * 0.38 + beatImpulse * 0.22 : 0.25) * twinkle;
 
         ctx.save();
+        if (p.layer === 2 && playing) {
+          // Soft spark tail on foreground particles
+          const tailLen = 8 + beatImpulse * 16 + smoothHigh * 10;
+          const tailGrad = ctx.createLinearGradient(px, py, px, py + tailLen);
+          tailGrad.addColorStop(0, hexToRgba(pColor, finalAlpha * 0.85));
+          tailGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.strokeStyle = tailGrad;
+          ctx.lineWidth = Math.max(1, radius * 0.9);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px, py + tailLen);
+          ctx.stroke();
+        }
+
         if (p.layer !== 0) {
-          ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-          ctx.shadowBlur = 7;
+          ctx.shadowColor = hexToRgba(pColor, 0.75);
+          ctx.shadowBlur = 10;
         }
         ctx.beginPath();
-        ctx.arc(p.x * w, p.y * h, radius, 0, Math.PI * 2);
-        ctx.fillStyle = hexToRgba(
-          pColor,
-          layerAlpha * (playing ? 0.5 + smoothHigh * 0.4 + beatImpulse * 0.2 : 0.25) * twinkle
-        );
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fillStyle = hexToRgba(pColor, finalAlpha);
         ctx.fill();
         ctx.restore();
       });

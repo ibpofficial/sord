@@ -25,8 +25,8 @@ export const PLAYLISTS = [
   {
     id: "featured-reel",
     name: "Featured Reel",
-    description: "Curated Bollywood cinema soundtrack.",
-    poster: "https://wallpapers.com/images/featured/salman-khan-background-ytlvxcsrqwdjpyqm.jpg",
+    description: "Curated cinema soundtrack.",
+    poster: "https://images.hdqwalls.com/download/iron-man-mechanical-avenger-co-1366x768.jpg",
     accentHex: "#e5a93c",
     tracks: [
       {
@@ -36,7 +36,7 @@ export const PLAYLISTS = [
         bpm: 106,
         energy: 0.72,
         youtubeUrl: "https://www.youtube.com/watch?v=W2mjfazc9eM&list=RDW2mjfazc9eM&start_radio=1",
-        posterUrl: "https://i.ytimg.com/vi/W8BMUXbLNMY/maxresdefault.jpg"
+        posterUrl: ""
       },
       {
         id: "twist",
@@ -99,6 +99,15 @@ export const PLAYLISTS = [
         bpm: 128,
         energy: 0.94,
         youtubeUrl: "https://www.youtube.com/watch?v=jkT3Fwcqwr0",
+        posterUrl: ""
+      },
+      {
+        id: "maston-ka-jhund",
+        title: "Maston Ka Jhund",
+        artist: "",
+        bpm: 134,
+        energy: 0.95,
+        youtubeUrl: "https://www.youtube.com/watch?v=yWeVII7qF3A",
         posterUrl: ""
       }
     ]
