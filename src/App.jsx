@@ -30,21 +30,57 @@ function rgbToHex(r, g, b) {
   );
 }
 
-function pickRandomPosterForTrack(track, sessionSalt, prevPoster = "") {
+function pickRandomPosterForTrack(track, sessionSalt, playlistId = "", prevPoster = "") {
   if (!track) return "/posters/ironman-poster.jpg";
   if (track.posterUrl) return track.posterUrl;
-  const themes = [
-    "neon-night", "concert-lights", "golden-highway", "desert-sunset",
-    "rain-city", "midnight-ocean", "warm-vinyl", "stage-smoke",
-    "alpine-dusk", "cyber-street", "amber-sky", "velvet-horizon",
-    "thunder-clouds", "tokyo-rain", "sunset-palms", "dark-forest",
-    "city-bokeh", "fire-embers", "starry-ridge", "studio-glow"
-  ];
+
+  const text = `${track.title || ""} ${track.artist || ""} ${playlistId || ""}`.toLowerCase();
+  const bpm = track.bpm || 118;
+  const energy = track.energy ?? 0.82;
+
+  let themes;
+  if (
+    /lover|challa|mitti|softly|ishq|tainu|masakali|zoobi|manwa|do you know|admirin|back|rani/.test(text) ||
+    energy < 0.76 ||
+    bpm < 108
+  ) {
+    // Romantic / soulful / chill vibe
+    themes = [
+      "golden-hour-rain", "moonlit-ocean", "misty-mountains", "warm-sunset-clouds",
+      "starry-lake", "amber-dusk-field", "soft-twilight-sky", "candle-bokeh-night"
+    ];
+  } else if (
+    /swag|attitude|goat|case|clash|badshah|aujla|dj|mercy|born to shine|wavy|lemonade/.test(text) ||
+    /swag/.test(playlistId)
+  ) {
+    // Swag / attitude / night-drive vibe
+    themes = [
+      "midnight-neon-rain", "dark-tokyo-street", "crimson-city-night", "smoked-stage-lights",
+      "asphalt-reflections", "cyber-skyline-dusk", "obsidian-aurora", "neon-highway-blur"
+    ];
+  } else if (
+    /oldschool|folk|rdb|sukhbir|mehndi|kalandar|ghoomar|desert|bhangra|dhol|josh|party|wedding|nagada|mauja|patiala|tauba|tunak/.test(text) ||
+    energy >= 0.88 ||
+    bpm >= 124
+  ) {
+    // High-energy josh / bhangra / party vibe
+    themes = [
+      "fire-sparks-night", "concert-laser-crowd", "festival-bonfire-glow", "golden-stage-smoke",
+      "sunset-palms-party", "vibrant-fireworks-sky", "electric-crowd-lights", "warm-ember-horizon"
+    ];
+  } else {
+    // Balanced cinematic / retro vibe
+    themes = [
+      "vintage-cinema-glow", "desert-highway-sunset", "terracotta-dusk", "coastal-horizon",
+      "warm-studio-lights", "alpine-evening", "city-sunset-bokeh", "twilight-clouds"
+    ];
+  }
+
   const idx = Math.floor(Math.random() * themes.length);
   const seed = `${themes[idx]}-${track.id}-${sessionSalt}`;
   const candidate = `https://picsum.photos/seed/${encodeURIComponent(seed)}/1600/900`;
   if (candidate === prevPoster) {
-    return `https://picsum.photos/seed/${encodeURIComponent(`${seed}-alt`)}/1600/900`;
+    return `https://picsum.photos/seed/${encodeURIComponent(`${seed}-v2`)}/1600/900`;
   }
   return candidate;
 }
@@ -152,6 +188,8 @@ export default function App() {
   const ytTimerRef = useRef(null);
   const handleNextRef = useRef(null);
   const currentTrackRef = useRef(null);
+  const isTransitioningRef = useRef(false);
+  const fadeTimerRef = useRef(null);
 
   const audioRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -204,18 +242,29 @@ export default function App() {
     };
   }, [currentTrack, staticYouTubeId]);
 
-  // Assign a unique, high-quality text-free random poster for every song
+  // Assign a unique, high-quality text-free random poster for every song & preload next 2
   useEffect(() => {
     if (!currentTrack) return;
     setPosterFallback(false);
     setTrackPosters((prev) => {
-      if (prev[currentTrack.id]) return prev;
-      return {
-        ...prev,
-        [currentTrack.id]: pickRandomPosterForTrack(currentTrack, sessionSalt)
-      };
+      const nextMap = { ...prev };
+      if (!nextMap[currentTrack.id]) {
+        nextMap[currentTrack.id] = pickRandomPosterForTrack(currentTrack, sessionSalt, activePlaylist?.id || "");
+      }
+      const next1 = queue[(queueIndex + 1) % Math.max(1, queue.length)];
+      const next2 = queue[(queueIndex + 2) % Math.max(1, queue.length)];
+      [next1, next2].forEach((tr) => {
+        if (tr && !nextMap[tr.id]) {
+          const url = pickRandomPosterForTrack(tr, sessionSalt, activePlaylist?.id || "");
+          nextMap[tr.id] = url;
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.src = url;
+        }
+      });
+      return nextMap;
     });
-  }, [currentTrack, sessionSalt]);
+  }, [activePlaylist?.id, currentTrack, queue, queueIndex, sessionSalt]);
 
   // Assign clean, text-free high-res posters for each playlist in the drawer (no YT thumbnails)
   useEffect(() => {
@@ -235,11 +284,15 @@ export default function App() {
     return activePlaylist.poster;
   }, [activePlaylist, currentTrack, posterFallback, trackPosters]);
 
-  // Pre-fetch the next 2 tracks' YouTube IDs so clicking Next has 0 delay
+  // Pre-fetch the next 3 tracks' YouTube IDs so clicking Next has 0 delay
   useEffect(() => {
     if (!queue.length) return undefined;
     let cancelled = false;
-    const lookahead = [queue[(queueIndex + 1) % queue.length], queue[(queueIndex + 2) % queue.length]];
+    const lookahead = [
+      queue[(queueIndex + 1) % queue.length],
+      queue[(queueIndex + 2) % queue.length],
+      queue[(queueIndex + 3) % queue.length]
+    ];
 
     lookahead.forEach((tr) => {
       if (!tr || extractYouTubeId(tr.youtubeUrl) || ytCacheRef.current[tr.id]) return;
@@ -280,6 +333,10 @@ export default function App() {
 
   const fadeOutCurrentAudio = useCallback(() => {
     return new Promise((resolve) => {
+      if (fadeTimerRef.current) {
+        window.clearInterval(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
       const audio = audioRef.current;
       const yt = ytPlayerRef.current;
       const hasHtmlAudio = audio && !audio.paused && audio.src;
@@ -291,21 +348,20 @@ export default function App() {
       }
 
       const steps = 10;
-      const stepMs = 30;
+      const stepMs = 26;
       let count = 0;
       const startVol = mutedRef.current ? 0 : volumeRef.current;
 
-      const timer = window.setInterval(() => {
+      fadeTimerRef.current = window.setInterval(() => {
         count += 1;
-        const factor = Math.max(0, 1 - count / steps);
+        const factor = Math.max(0.08, 1 - (count / steps) * 0.92);
         const v = startVol * factor;
         if (hasHtmlAudio) audio.volume = v;
         if (hasYt && typeof yt.setVolume === "function") yt.setVolume(Math.round(v * 100));
 
         if (count >= steps) {
-          window.clearInterval(timer);
-          if (hasHtmlAudio) audio.volume = startVol;
-          if (hasYt && typeof yt.setVolume === "function") yt.setVolume(Math.round(startVol * 100));
+          window.clearInterval(fadeTimerRef.current);
+          fadeTimerRef.current = null;
           resolve();
         }
       }, stepMs);
@@ -313,29 +369,41 @@ export default function App() {
   }, [isPlaying]);
 
   const fadeInAudio = useCallback(() => {
+    if (fadeTimerRef.current) {
+      window.clearInterval(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
     const targetVol = mutedRef.current ? 0 : volumeRef.current;
     if (targetVol <= 0) return;
 
     const audio = audioRef.current;
     const yt = ytPlayerRef.current;
-    const steps = 12;
+    const steps = 14;
     const stepMs = 34;
     let count = 0;
 
-    if (audio && audio.src) audio.volume = 0;
-    if (yt && ytReadyRef.current && typeof yt.setVolume === "function") yt.setVolume(0);
+    if (audio && audio.src) audio.volume = Math.min(targetVol, targetVol * 0.08);
+    if (yt && ytReadyRef.current && typeof yt.setVolume === "function") {
+      yt.setVolume(Math.round(targetVol * 8));
+    }
 
-    const timer = window.setInterval(() => {
+    fadeTimerRef.current = window.setInterval(() => {
       count += 1;
-      const v = targetVol * Math.min(1, count / steps);
+      const v = targetVol * (0.08 + 0.92 * Math.min(1, count / steps));
       if (audio && audio.src) audio.volume = v;
       if (yt && ytReadyRef.current && typeof yt.setVolume === "function") yt.setVolume(Math.round(v * 100));
-      if (count >= steps) window.clearInterval(timer);
+      if (count >= steps) {
+        window.clearInterval(fadeTimerRef.current);
+        fadeTimerRef.current = null;
+      }
     }, stepMs);
   }, []);
 
-  const handleNext = useCallback(() => {
+  const handleNext = useCallback(async () => {
     if (!activePlaylist || queue.length === 0) return;
+    isTransitioningRef.current = true;
+    await fadeOutCurrentAudio();
+
     setCurrentTime(0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
@@ -350,13 +418,13 @@ export default function App() {
       setQueueIndex((prev) => prev + 1);
     }
     pendingPlayRef.current = true;
-  }, [activePlaylist, queue.length, queueIndex, shuffleOn]);
+  }, [activePlaylist, fadeOutCurrentAudio, queue.length, queueIndex, shuffleOn]);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
   }, [handleNext]);
 
-  const handlePrevious = useCallback(() => {
+  const handlePrevious = useCallback(async () => {
     if (!activePlaylist || queue.length === 0) return;
     if (currentTime > 3) {
       setCurrentTime(0);
@@ -367,12 +435,15 @@ export default function App() {
       }
       return;
     }
+    isTransitioningRef.current = true;
+    await fadeOutCurrentAudio();
+
     setCurrentTime(0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
     setQueueIndex((prev) => (prev - 1 + queue.length) % queue.length);
     pendingPlayRef.current = true;
-  }, [activePlaylist, queue.length, currentTime, currentYouTubeId]);
+  }, [activePlaylist, currentTime, currentYouTubeId, fadeOutCurrentAudio, queue.length]);
 
   const handleToggleShuffle = useCallback(() => {
     if (!activePlaylist) return;
@@ -454,11 +525,7 @@ export default function App() {
     if (!currentTrack) return undefined;
 
     if (!currentYouTubeId) {
-      // Pause YouTube player if switching while resolving
-      if (ytPlayerRef.current && ytReadyRef.current && typeof ytPlayerRef.current.pauseVideo === "function") {
-        ytPlayerRef.current.pauseVideo();
-        stopYtPolling();
-      }
+      // Do not cut current audio abruptly while next track ID resolves
       return undefined;
     }
 
@@ -526,13 +593,16 @@ export default function App() {
           },
           onStateChange: (e) => {
             if (e.data === window.YT.PlayerState.PLAYING) {
+              isTransitioningRef.current = false;
               fadeInAudio();
               setIsPlaying(true);
               setStatus({ message: "", isError: false, externalUrl: "" });
               startYtPolling();
             } else if (e.data === window.YT.PlayerState.PAUSED) {
-              setIsPlaying(false);
-              stopYtPolling();
+              if (!isTransitioningRef.current) {
+                setIsPlaying(false);
+                stopYtPolling();
+              }
             } else if (e.data === window.YT.PlayerState.ENDED) {
               setIsPlaying(false);
               stopYtPolling();

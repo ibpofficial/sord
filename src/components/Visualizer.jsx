@@ -84,21 +84,24 @@ export default function Visualizer({
     let lastFrameTime = performance.now();
     let rafId = null;
 
-    // 105 omni-directional particles (each has its own angle, flows left/right/top/bottom with beat)
-    const particles = Array.from({ length: 105 }, (_, i) => {
-      const layer = i % 3;
-      const angle = ((i * 137.508) % 360) * (Math.PI / 180); // golden-angle spread across all 360°
+    // 280 fine, realistic ash & hot ember particles (small, organic, zero fake big orbs)
+    const particles = Array.from({ length: 280 }, (_, i) => {
+      const isEmber = i % 3 !== 0; // ~67% glowing embers, ~33% drifting ash flakes
+      const angle = ((i * 137.508) % 360) * (Math.PI / 180);
       return {
-        x: (i * 0.0173 + 0.02) % 1,
-        y: (i * 0.0391 + 0.08) % 1,
+        x: (i * 0.0091 + 0.01) % 1,
+        y: (i * 0.0237 + 0.03) % 1,
         angle,
         vx: 0,
         vy: 0,
-        baseSpeed: layer === 0 ? 0.00038 : layer === 1 ? 0.00075 : 0.00125,
+        baseSpeed: isEmber ? 0.00042 + (i % 4) * 0.00018 : 0.00028 + (i % 3) * 0.00012,
         turbulenceOffset: i * 0.73,
-        r: layer === 0 ? 4.0 + (i % 3) * 1.4 : layer === 1 ? 1.9 + (i % 3) * 0.65 : 1.1 + (i % 2) * 0.5,
-        layer,
-        twinkleOffset: i * 0.55
+        rx: isEmber ? 0.65 + (i % 4) * 0.28 : 0.8 + (i % 3) * 0.35,
+        ry: isEmber ? 0.65 + (i % 4) * 0.28 : 0.45 + (i % 2) * 0.25,
+        rot: (i * 0.9) % (Math.PI * 2),
+        rotSpeed: ((i % 2 === 0 ? 1 : -1) * (0.01 + (i % 5) * 0.006)),
+        isEmber,
+        flickerOffset: i * 1.13
       };
     });
 
@@ -357,38 +360,41 @@ export default function Visualizer({
         burnRef.current.style.transform = `scale(${(1 + smoothBurn * 0.14).toFixed(3)})`;
       }
 
-      // 3. Motion Poster Choreography (speed follows song, zooms & shifts on bass/drops)
+      // 3. Smooth Beat-Locked Motion Poster + Joshila Beat Shake (zero choppy snapping)
       if (posterRef?.current) {
-        const panAmpX = playing ? (12 + intensity * 14) * songEnergy : 4;
-        const panAmpY = playing ? (7 + intensity * 9) * songEnergy : 2.5;
-        const panX = Math.sin(posterPhase * 0.72) * panAmpX;
-        const panY = Math.sin(posterPhase * 1.18) * panAmpY;
+        const beatKick = Math.exp(-beatFrac * 5.2);
+        const panAmpX = playing ? (10 + intensity * 10) * songEnergy : 4;
+        const panAmpY = playing ? (6 + intensity * 7) * songEnergy : 2.5;
+        const panX = Math.sin(posterPhase * 0.65) * panAmpX;
+        const panY = Math.cos(posterPhase * 1.05) * panAmpY;
 
-        const dropShiftX = playing ? dropDirX * (dropBurst * 16 + beatImpulse * 6) : 0;
-        const dropShiftY = playing ? dropDirY * (dropBurst * 12) + smoothLow * 8 - smoothHigh * 5 : 0;
+        // Smooth beat-locked micro-shake on joshila/high-energy beats
+        const joshShakeAmp = playing && (songEnergy >= 0.8 || beatImpulse > 0.35)
+          ? (beatImpulse * 5.5 + beatKick * 3.5) * songEnergy
+          : 0;
+        const shakeX = Math.sin(beatFloat * Math.PI * 2) * joshShakeAmp;
+        const shakeY = Math.cos(beatFloat * Math.PI * 4) * (joshShakeAmp * 0.7);
 
-        const targetX = panX + dropShiftX;
-        const targetY = panY + dropShiftY;
+        const targetX = panX + shakeX;
+        const targetY = panY + shakeY + (playing ? smoothLow * 6 - smoothHigh * 4 : 0);
 
-        // Zoom in punchily on bass & drops, shrink slightly on highs
+        // Butter-smooth beat-synced zoom pulse (never sudden/choppy)
         const targetScale = playing
-          ? 1.075 + smoothLow * 0.048 + beatImpulse * 0.026 + dropBurst * 0.048 - smoothHigh * 0.024
+          ? 1.07 + smoothLow * 0.042 + beatKick * 0.024 * songEnergy + dropBurst * 0.024 - smoothHigh * 0.018
           : 1.05 + Math.sin(now * 0.0007) * 0.005;
 
         const targetFoldX = playing
-          ? Math.sin(posterPhase * 0.65) * (2.8 * songEnergy) + dropDirY * dropBurst * 2.4
+          ? Math.sin(posterPhase * 0.6) * (2.5 * songEnergy) + beatKick * 1.1
           : 0;
         const targetFoldY = playing
-          ? Math.cos(posterPhase * 0.58) * (3.2 * songEnergy) + dropDirX * dropBurst * 2.4
+          ? Math.cos(posterPhase * 0.52) * (2.8 * songEnergy)
           : 0;
 
-        const posLerp = playing ? 0.14 + dropBurst * 0.14 : 0.08;
-        const scaleLerp = playing ? 0.15 + dropBurst * 0.15 : 0.08;
-        smoothPosterX += (targetX - smoothPosterX) * posLerp;
-        smoothPosterY += (targetY - smoothPosterY) * posLerp;
-        smoothPosterScale += (targetScale - smoothPosterScale) * scaleLerp;
-        smoothFoldX += (targetFoldX - smoothFoldX) * 0.11;
-        smoothFoldY += (targetFoldY - smoothFoldY) * 0.11;
+        smoothPosterX += (targetX - smoothPosterX) * 0.1;
+        smoothPosterY += (targetY - smoothPosterY) * 0.1;
+        smoothPosterScale += (targetScale - smoothPosterScale) * 0.095;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.085;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.085;
 
         posterRef.current.style.transform = `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
@@ -438,15 +444,16 @@ export default function Visualizer({
       const globalPush = playing ? beatImpulse * 0.0014 : 0;
 
       particles.forEach((p, idx) => {
-        // Slowly curl each particle's personal direction with the music
-        p.angle += Math.sin(phase * 0.8 + p.turbulenceOffset) * 0.018 * (0.5 + smoothMid * 1.8);
+        p.angle += Math.sin(phase * 0.9 + p.turbulenceOffset) * 0.022 * (0.5 + smoothMid * 1.8);
+        p.rot += p.rotSpeed * (0.6 + intensity * 1.6);
 
         const targetVx =
           Math.cos(p.angle) * p.baseSpeed * speedScalar +
           Math.cos(globalFlowAngle) * globalPush;
         const targetVy =
           Math.sin(p.angle) * p.baseSpeed * speedScalar +
-          Math.sin(globalFlowAngle) * globalPush;
+          Math.sin(globalFlowAngle) * globalPush -
+          (p.isEmber && playing ? 0.00025 * (0.5 + smoothLow * 1.5) : 0);
 
         p.vx += (targetVx - p.vx) * 0.14;
         p.vy += (targetVy - p.vy) * 0.14;
@@ -460,28 +467,35 @@ export default function Visualizer({
 
         const px = p.x * w;
         const py = p.y * h;
-        const twinkle = 0.55 + 0.45 * Math.sin(phase * 1.6 + p.twinkleOffset);
-        const radius = p.r * (0.85 + smoothLow * 0.75 + beatImpulse * 0.65 - smoothHigh * 0.12);
-        const pColor = idx % 3 === 0 ? "#ffffff" : idx % 2 === 0 ? secondary : primary;
-        const layerAlpha = p.layer === 0 ? 0.25 : p.layer === 1 ? 0.64 : 0.92;
-        const finalAlpha =
-          layerAlpha * (playing ? 0.5 + intensity * 0.38 + beatImpulse * 0.2 : 0.24) * twinkle;
+        // Organic irregular ember flicker / ash shimmer
+        const flicker =
+          0.48 +
+          0.32 * Math.sin(phase * 2.4 + p.flickerOffset) +
+          0.2 * Math.cos(phase * 4.1 + p.flickerOffset * 1.7);
+
+        const sizeMult = 0.85 + smoothLow * 0.45 + beatImpulse * 0.35;
 
         ctx.save();
-        if (p.layer === 0) {
-          const orbGrad = ctx.createRadialGradient(px, py, 0, px, py, Math.max(1, radius * 2.2));
-          orbGrad.addColorStop(0, hexToRgba(pColor, finalAlpha));
-          orbGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-          ctx.fillStyle = orbGrad;
+        ctx.translate(px, py);
+        ctx.rotate(p.rot);
+
+        if (p.isEmber) {
+          const emberColor =
+            idx % 5 === 0 ? "#fff3d1" : idx % 2 === 0 ? primary : secondary;
+          const alpha =
+            Math.min(0.92, (playing ? 0.42 + intensity * 0.38 + beatImpulse * 0.25 : 0.22) * flicker);
+          ctx.shadowColor = hexToRgba(emberColor, 0.85);
+          ctx.shadowBlur = 5 + beatImpulse * 4;
+          ctx.fillStyle = hexToRgba(emberColor, alpha);
           ctx.beginPath();
-          ctx.arc(px, py, Math.max(1, radius * 2.2), 0, Math.PI * 2);
+          ctx.ellipse(0, 0, p.rx * sizeMult, p.ry * sizeMult, 0, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          ctx.shadowColor = hexToRgba(pColor, 0.85);
-          ctx.shadowBlur = 11;
+          // Subtle realistic ash flake
+          const ashAlpha = Math.min(0.45, (playing ? 0.22 + intensity * 0.18 : 0.12) * flicker);
+          ctx.fillStyle = idx % 2 === 0 ? `rgba(218, 214, 206, ${ashAlpha.toFixed(3)})` : `rgba(148, 144, 138, ${ashAlpha.toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(px, py, Math.max(0.8, radius), 0, Math.PI * 2);
-          ctx.fillStyle = hexToRgba(pColor, finalAlpha);
+          ctx.ellipse(0, 0, p.rx * sizeMult, p.ry * sizeMult, 0, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
