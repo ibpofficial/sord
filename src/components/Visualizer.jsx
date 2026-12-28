@@ -60,9 +60,14 @@ export default function Visualizer({
     let smoothLow = 0;
     let smoothMid = 0;
     let smoothHigh = 0;
+    let avgLow = 0.25;
     let prevLow = 0;
     let beatImpulse = 0;
+    let dropBurst = 0;
+    let dropDirX = 1;
+    let dropDirY = 1;
     let phase = 0;
+    let posterPhase = 0;
     let wavePhase = 0;
     let lastBeatIdx = -1;
     let smoothPosterScale = 1.06;
@@ -255,6 +260,7 @@ export default function Visualizer({
 
       const onset = low - prevLow;
       prevLow = low;
+      avgLow += (low - avgLow) * 0.035;
       const isNewBeat = playing && beatIndex !== lastBeatIdx;
       if (isNewBeat) lastBeatIdx = beatIndex;
 
@@ -279,6 +285,20 @@ export default function Visualizer({
         beatImpulse *= 0.87;
       }
 
+      // Detect bass drops / strong audio spikes relative to rolling bass average
+      const dropDelta = low - avgLow;
+      if (playing && (dropDelta > 0.14 || (onset > 0.085 && low > 0.52))) {
+        const nextDrop = Math.min(1, Math.max(dropDelta * 3.2, onset * 4.5));
+        if (nextDrop > dropBurst) {
+          dropBurst = nextDrop;
+          const dirAngle = ((beatIndex * 137.5 + phase * 57) % 360) * (Math.PI / 180);
+          dropDirX = Math.cos(dirAngle);
+          dropDirY = Math.sin(dirAngle);
+        }
+      } else {
+        dropBurst *= 0.89;
+      }
+
       smoothLow += (low - smoothLow) * (low > smoothLow ? 0.38 : 0.14);
       smoothMid += (mid - smoothMid) * (mid > smoothMid ? 0.34 : 0.16);
       smoothHigh += (high - smoothHigh) * (high > smoothHigh ? 0.34 : 0.18);
@@ -286,6 +306,9 @@ export default function Visualizer({
       const tempoFactor = songBpm / 116;
       const intensity = smoothLow * 0.5 + smoothMid * 0.3 + smoothHigh * 0.2;
       phase += playing ? (0.02 + intensity * 0.052 + beatImpulse * 0.032) * tempoFactor : 0.004;
+      posterPhase += playing
+        ? (0.012 + songEnergy * 0.014 + intensity * 0.042 + dropBurst * 0.028) * tempoFactor
+        : 0.003;
       wavePhase += playing ? (0.025 + smoothLow * 0.05 + smoothHigh * 0.04) * tempoFactor : 0.005;
 
       // Update 1D spring-wave physics
@@ -334,32 +357,38 @@ export default function Visualizer({
         burnRef.current.style.transform = `scale(${(1 + smoothBurn * 0.14).toFixed(3)})`;
       }
 
-      // 3. Motion Poster Choreography (expand/drop on lows, shrink/lift on highs)
+      // 3. Motion Poster Choreography (speed follows song, zooms & shifts on bass/drops)
       if (posterRef?.current) {
-        const panX = Math.sin(phase * 0.35) * (playing ? 11 : 4);
-        const panY = Math.sin(phase * 0.7) * (playing ? 6 : 2.5);
-        const lowDropY = playing ? (smoothLow * 9 + beatImpulse * 8) * songEnergy : 0;
-        const highLiftY = playing ? smoothHigh * 6 * songEnergy : 0;
+        const panAmpX = playing ? (12 + intensity * 14) * songEnergy : 4;
+        const panAmpY = playing ? (7 + intensity * 9) * songEnergy : 2.5;
+        const panX = Math.sin(posterPhase * 0.72) * panAmpX;
+        const panY = Math.sin(posterPhase * 1.18) * panAmpY;
 
-        const targetX = panX + (playing ? Math.sin(beatFloat * Math.PI * 0.5) * beatImpulse * 4.5 : 0);
-        const targetY = panY + lowDropY - highLiftY;
+        const dropShiftX = playing ? dropDirX * (dropBurst * 16 + beatImpulse * 6) : 0;
+        const dropShiftY = playing ? dropDirY * (dropBurst * 12) + smoothLow * 8 - smoothHigh * 5 : 0;
 
+        const targetX = panX + dropShiftX;
+        const targetY = panY + dropShiftY;
+
+        // Zoom in punchily on bass & drops, shrink slightly on highs
         const targetScale = playing
-          ? 1.07 + smoothLow * 0.045 + beatImpulse * 0.025 - smoothHigh * 0.028
+          ? 1.075 + smoothLow * 0.048 + beatImpulse * 0.026 + dropBurst * 0.048 - smoothHigh * 0.024
           : 1.05 + Math.sin(now * 0.0007) * 0.005;
 
         const targetFoldX = playing
-          ? Math.sin(phase * 0.4) * (2.6 * songEnergy) + beatImpulse * 1.4
+          ? Math.sin(posterPhase * 0.65) * (2.8 * songEnergy) + dropDirY * dropBurst * 2.4
           : 0;
         const targetFoldY = playing
-          ? Math.cos(phase * 0.35) * (3.0 * songEnergy)
+          ? Math.cos(posterPhase * 0.58) * (3.2 * songEnergy) + dropDirX * dropBurst * 2.4
           : 0;
 
-        smoothPosterX += (targetX - smoothPosterX) * 0.11;
-        smoothPosterY += (targetY - smoothPosterY) * 0.12;
-        smoothPosterScale += (targetScale - smoothPosterScale) * 0.13;
-        smoothFoldX += (targetFoldX - smoothFoldX) * 0.09;
-        smoothFoldY += (targetFoldY - smoothFoldY) * 0.09;
+        const posLerp = playing ? 0.14 + dropBurst * 0.14 : 0.08;
+        const scaleLerp = playing ? 0.15 + dropBurst * 0.15 : 0.08;
+        smoothPosterX += (targetX - smoothPosterX) * posLerp;
+        smoothPosterY += (targetY - smoothPosterY) * posLerp;
+        smoothPosterScale += (targetScale - smoothPosterScale) * scaleLerp;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.11;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.11;
 
         posterRef.current.style.transform = `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
