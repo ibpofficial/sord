@@ -10,6 +10,8 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 
+const WAVE_NODES = 72;
+
 export default function Visualizer({
   isPlaying,
   primaryColor,
@@ -51,34 +53,45 @@ export default function Visualizer({
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const freqData = new Uint8Array(128);
+    // Physical damped spring-string state for the primary wave
+    const waveY = new Float32Array(WAVE_NODES);
+    const waveVy = new Float32Array(WAVE_NODES);
+
     let smoothLow = 0;
     let smoothMid = 0;
     let smoothHigh = 0;
     let prevLow = 0;
     let beatImpulse = 0;
     let phase = 0;
-    let lastBeatIndex = -1;
+    let wavePhase = 0;
+    let lastBeatIdx = -1;
     let smoothPosterScale = 1.06;
     let smoothPosterX = 0;
     let smoothPosterY = 0;
     let smoothFoldX = 0;
     let smoothFoldY = 0;
     let smoothRipple = 0;
+    let smoothFreqX = 0.012;
+    let smoothFreqY = 0.022;
     let smoothBurn = 0;
     let mixLevel = 0;
     let continuousTime = stateRef.current.currentTime || 0;
     let lastFrameTime = performance.now();
     let rafId = null;
 
-    const particles = Array.from({ length: 100 }, (_, i) => {
+    // 105 omni-directional particles (each has its own angle, flows left/right/top/bottom with beat)
+    const particles = Array.from({ length: 105 }, (_, i) => {
       const layer = i % 3;
+      const angle = ((i * 137.508) % 360) * (Math.PI / 180); // golden-angle spread across all 360°
       return {
         x: (i * 0.0173 + 0.02) % 1,
         y: (i * 0.0391 + 0.08) % 1,
-        swayAmp: 0.00032 + (i % 5) * 0.00012,
-        swayOffset: i * 0.65,
-        baseSpeed: layer === 0 ? 0.00022 : layer === 1 ? 0.00048 : 0.0008,
-        r: layer === 0 ? 4.4 + (i % 4) * 1.8 : layer === 1 ? 1.8 + (i % 3) * 0.7 : 1.0 + (i % 2) * 0.55,
+        angle,
+        vx: 0,
+        vy: 0,
+        baseSpeed: layer === 0 ? 0.00038 : layer === 1 ? 0.00075 : 0.00125,
+        turbulenceOffset: i * 0.73,
+        r: layer === 0 ? 4.0 + (i % 3) * 1.4 : layer === 1 ? 1.9 + (i % 3) * 0.65 : 1.1 + (i % 2) * 0.5,
         layer,
         twinkleOffset: i * 0.55
       };
@@ -96,44 +109,71 @@ export default function Visualizer({
     resize();
     window.addEventListener("resize", resize);
 
-    function drawSilkWave(w, baseY, amp, freq, speedOffset, color, alpha, lineWidth, fillGlow = false) {
+    function drawPhysicsWave(w, baseY, color, alpha, lineWidth, fillGlow) {
+      const startX = w * 0.04;
+      const endX = w * 0.96;
+      const span = endX - startX;
+
       ctx.save();
-      ctx.shadowColor = hexToRgba(color, 0.75);
+      ctx.shadowColor = hexToRgba(color, 0.7);
       ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.lineWidth = lineWidth;
       ctx.strokeStyle = hexToRgba(color, alpha);
 
-      const startX = w * 0.04;
-      const endX = w * 0.96;
-      const span = endX - startX;
-      const steps = 110;
+      let prevX = startX;
+      let prevY = baseY + waveY[0];
+      ctx.moveTo(prevX, prevY);
 
-      for (let i = 0; i <= steps; i += 1) {
-        const norm = i / steps;
-        const x = startX + norm * span;
-        const envelope = Math.sin(norm * Math.PI);
-        const yOffset =
-          Math.sin(norm * freq * Math.PI * 2 + phase * speedOffset) * amp * envelope +
-          Math.cos(norm * (freq * 1.65) * Math.PI * 2 - phase * speedOffset * 0.75) *
-            (amp * 0.35) *
-            envelope;
-        const y = baseY + yOffset;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      for (let i = 1; i < WAVE_NODES; i += 1) {
+        const x = startX + (i / (WAVE_NODES - 1)) * span;
+        const y = baseY + waveY[i];
+        const midX = (prevX + x) * 0.5;
+        const midY = (prevY + y) * 0.5;
+        ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+        prevX = x;
+        prevY = y;
       }
+      ctx.lineTo(endX, baseY + waveY[WAVE_NODES - 1]);
       ctx.stroke();
 
       if (fillGlow) {
-        ctx.lineTo(endX, baseY + 42);
-        ctx.lineTo(startX, baseY + 42);
+        ctx.lineTo(endX, baseY + 48);
+        ctx.lineTo(startX, baseY + 48);
         ctx.closePath();
-        const grad = ctx.createLinearGradient(0, baseY - amp, 0, baseY + 42);
-        grad.addColorStop(0, hexToRgba(color, alpha * 0.22));
+        const grad = ctx.createLinearGradient(0, baseY - 48, 0, baseY + 48);
+        grad.addColorStop(0, hexToRgba(color, alpha * 0.24));
         grad.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = grad;
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    function drawHarmonicSilk(w, baseY, amp, cycles, speedOffset, color, alpha, lineWidth) {
+      ctx.save();
+      ctx.beginPath();
+      const startX = w * 0.04;
+      const endX = w * 0.96;
+      const span = endX - startX;
+      const steps = 96;
+
+      for (let i = 0; i <= steps; i += 1) {
+        const norm = i / steps;
+        const x = startX + norm * span;
+        const env = Math.sin(norm * Math.PI);
+        const y =
+          baseY +
+          Math.sin(norm * cycles * Math.PI * 2 + phase * speedOffset) * amp * env +
+          Math.cos(norm * (cycles * 1.6) * Math.PI * 2 - phase * speedOffset * 0.72) * (amp * 0.3) * env;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = hexToRgba(color, alpha);
+      ctx.lineWidth = lineWidth;
+      ctx.shadowColor = hexToRgba(color, 0.55);
+      ctx.shadowBlur = 10;
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -164,7 +204,7 @@ export default function Visualizer({
       const dt = Math.min(0.05, (now - lastFrameTime) * 0.001);
       lastFrameTime = now;
 
-      mixLevel += ((playing ? 1 : 0.15) - mixLevel) * 0.06;
+      mixLevel += ((playing ? 1 : 0.12) - mixLevel) * 0.08;
 
       if (playing) {
         continuousTime += dt;
@@ -179,102 +219,158 @@ export default function Visualizer({
       const beatFloat = continuousTime * beatsPerSec;
       const beatIndex = Math.floor(beatFloat);
       const beatFrac = beatFloat - beatIndex;
+      const barPos = (beatFloat / 4) % 1;
 
       let low = 0;
       let mid = 0;
       let high = 0;
+      let hasLiveAnalyser = false;
 
       if (playing && analyser) {
         analyser.getByteFrequencyData(freqData);
-        for (let i = 0; i < 8; i += 1) low += freqData[i];
-        for (let i = 8; i < 36; i += 1) mid += freqData[i];
-        for (let i = 36; i < 88; i += 1) high += freqData[i];
-        low /= 8 * 255;
-        mid /= 28 * 255;
-        high /= 52 * 255;
-      } else if (playing) {
-        const kickCurve = Math.exp(-beatFrac * 4.5);
-        const halfBeatFrac = (beatFloat * 2) % 1;
-        const snareCurve = Math.exp(-halfBeatFrac * 5.8) * 0.55;
-        const phraseMod = 0.72 + 0.28 * Math.sin(continuousTime * 0.45);
+        let sumAll = 0;
+        for (let i = 0; i < 6; i += 1) low += freqData[i];
+        for (let i = 6; i < 28; i += 1) mid += freqData[i];
+        for (let i = 28; i < 76; i += 1) high += freqData[i];
+        for (let i = 0; i < 76; i += 1) sumAll += freqData[i];
 
-        low = (0.18 + 0.78 * kickCurve) * songEnergy * phraseMod;
-        mid = (0.16 + 0.55 * snareCurve + 0.2 * Math.sin(beatFloat * Math.PI)) * songEnergy;
-        high = (0.14 + 0.52 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy;
+        if (sumAll > 0) {
+          hasLiveAnalyser = true;
+          low = Math.pow(low / (6 * 255), 1.25);
+          mid = Math.pow(mid / (22 * 255), 1.1);
+          high = Math.pow(high / (48 * 255), 1.05);
+        }
       }
 
-      const onset = Math.max(0, low - prevLow);
-      prevLow = low;
+      if (playing && !hasLiveAnalyser) {
+        const kickHit = Math.exp(-beatFrac * 5.2);
+        const offbeatSnare = Math.exp(-(((beatFloat + 0.5) % 1) * 6.4)) * (beatIndex % 2 === 1 ? 0.85 : 0.35);
+        const phraseEnergy = 0.65 + 0.35 * Math.sin(barPos * Math.PI * 2 + continuousTime * 0.25);
+        const dropBoost = beatIndex % 8 === 0 ? 1.18 : 1.0;
 
-      if (playing && (onset > 0.05 || beatIndex !== lastBeatIndex)) {
-        lastBeatIndex = beatIndex;
-        beatImpulse = Math.min(1, Math.max(beatImpulse, 0.45 + songEnergy * 0.55));
-        if (beatIndex % 2 === 0) {
-          shockwaves.push({ r: 14, alpha: 0.48 * songEnergy, speed: 3.4 + songEnergy * 3.4 });
+        low = Math.min(1, (0.14 + 0.82 * kickHit * dropBoost) * songEnergy * phraseEnergy);
+        mid = Math.min(1, (0.16 + 0.62 * offbeatSnare + 0.22 * Math.sin(beatFloat * Math.PI)) * songEnergy);
+        high = Math.min(1, (0.12 + 0.58 * Math.abs(Math.sin(beatFloat * Math.PI * 2))) * songEnergy);
+      }
+
+      const onset = low - prevLow;
+      prevLow = low;
+      const isNewBeat = playing && beatIndex !== lastBeatIdx;
+      if (isNewBeat) lastBeatIdx = beatIndex;
+
+      if (playing && (onset > 0.055 || low > 0.68)) {
+        const punch = Math.min(1, Math.max(onset * 3.8, low * 0.95));
+        if (punch > beatImpulse) {
+          beatImpulse = punch;
+          if (punch > 0.52) {
+            shockwaves.push({ r: 14, alpha: 0.44 * punch, speed: 3.8 + punch * 3.6 });
+          }
+          // Inject physical wave impulse into spring string on bass hit
+          const hitNode = Math.floor(WAVE_NODES * (0.25 + ((beatIndex * 0.37) % 0.5)));
+          for (let k = -4; k <= 4; k += 1) {
+            const ni = hitNode + k;
+            if (ni > 1 && ni < WAVE_NODES - 2) {
+              const falloff = Math.cos((k / 5) * (Math.PI * 0.5));
+              waveVy[ni] -= punch * 9.5 * falloff;
+            }
+          }
         }
       } else {
-        beatImpulse *= 0.91;
+        beatImpulse *= 0.87;
       }
 
-      smoothLow += (low - smoothLow) * 0.16;
-      smoothMid += (mid - smoothMid) * 0.18;
-      smoothHigh += (high - smoothHigh) * 0.22;
+      smoothLow += (low - smoothLow) * (low > smoothLow ? 0.38 : 0.14);
+      smoothMid += (mid - smoothMid) * (mid > smoothMid ? 0.34 : 0.16);
+      smoothHigh += (high - smoothHigh) * (high > smoothHigh ? 0.34 : 0.18);
 
-      const tempoFactor = songBpm / 114;
-      phase += playing ? (0.02 + smoothMid * 0.052 + beatImpulse * 0.028) * tempoFactor : 0.003;
+      const tempoFactor = songBpm / 116;
+      const intensity = smoothLow * 0.5 + smoothMid * 0.3 + smoothHigh * 0.2;
+      phase += playing ? (0.02 + intensity * 0.052 + beatImpulse * 0.032) * tempoFactor : 0.004;
+      wavePhase += playing ? (0.025 + smoothLow * 0.05 + smoothHigh * 0.04) * tempoFactor : 0.005;
 
-      // 1. Watery ripple distortion on poster
+      // Update 1D spring-wave physics
+      const tension = 0.22;
+      const spread = 0.24;
+      const damping = 0.915;
+      for (let i = 1; i < WAVE_NODES - 1; i += 1) {
+        const norm = i / (WAVE_NODES - 1);
+        const env = Math.sin(norm * Math.PI);
+        const targetOffset = playing
+          ? Math.sin(norm * 2.8 * Math.PI + phase * 1.1) * (8 + smoothLow * 26) * env * mixLevel
+          : Math.sin(norm * 2.4 * Math.PI + phase) * 3 * env;
+        const accel = -tension * (waveY[i] - targetOffset) + spread * (waveY[i - 1] + waveY[i + 1] - 2 * waveY[i]);
+        waveVy[i] = (waveVy[i] + accel) * damping;
+      }
+      for (let i = 1; i < WAVE_NODES - 1; i += 1) {
+        waveY[i] += waveVy[i];
+      }
+      waveY[0] = 0;
+      waveY[WAVE_NODES - 1] = 0;
+
+      // 1. Dynamic Poster Waves (wide deep waves on lows, tight ripples on highs)
       if (rippleMapRef?.current) {
-        const targetRipple = playing ? (beatImpulse * 16 + smoothLow * 10) * songEnergy : 0;
-        smoothRipple += (targetRipple - smoothRipple) * 0.14;
+        const targetRipple = playing
+          ? (beatImpulse * 24 + smoothLow * 16 - smoothHigh * 4) * songEnergy
+          : 0;
+        smoothRipple += (Math.max(0, targetRipple) - smoothRipple) * 0.18;
         rippleMapRef.current.setAttribute("scale", smoothRipple.toFixed(2));
       }
       if (rippleTurbRef?.current && playing) {
-        const fx = 0.011 + Math.sin(phase * 0.4) * 0.003;
-        const fy = 0.02 + Math.cos(phase * 0.35) * 0.004;
-        rippleTurbRef.current.setAttribute("baseFrequency", `${fx.toFixed(4)} ${fy.toFixed(4)}`);
+        const targetFx = 0.009 + smoothHigh * 0.012 - smoothLow * 0.003;
+        const targetFy = 0.016 + smoothHigh * 0.016 + Math.cos(wavePhase * 0.4) * 0.003;
+        smoothFreqX += (Math.max(0.004, targetFx) - smoothFreqX) * 0.15;
+        smoothFreqY += (Math.max(0.008, targetFy) - smoothFreqY) * 0.15;
+        rippleTurbRef.current.setAttribute(
+          "baseFrequency",
+          `${smoothFreqX.toFixed(4)} ${smoothFreqY.toFixed(4)}`
+        );
       }
 
-      // 2. Film-Burn / Solar Flare overlay on beat drops
+      // 2. Film-Burn / Solar Flare overlay
       if (burnRef?.current) {
-        const targetBurn = playing ? Math.min(0.68, (beatImpulse * 0.45 + smoothLow * 0.28) * songEnergy) : 0;
-        smoothBurn += (targetBurn - smoothBurn) * 0.12;
+        const targetBurn = playing ? Math.min(0.65, (beatImpulse * 0.46 + smoothLow * 0.28) * songEnergy) : 0;
+        smoothBurn += (targetBurn - smoothBurn) * 0.16;
         burnRef.current.style.opacity = smoothBurn.toFixed(3);
-        const burnScale = 1 + smoothBurn * 0.15;
-        burnRef.current.style.transform = `scale(${burnScale.toFixed(3)})`;
+        burnRef.current.style.transform = `scale(${(1 + smoothBurn * 0.14).toFixed(3)})`;
       }
 
-      // 3. BPM-locked 3D Fold + Motion Poster Shake
+      // 3. Motion Poster Choreography (expand/drop on lows, shrink/lift on highs)
       if (posterRef?.current) {
-        const slowDriftX = Math.sin(beatFloat * Math.PI * 0.25) * (playing ? 7.5 : 3.5);
-        const slowDriftY = Math.cos(beatFloat * Math.PI * 0.5) * (playing ? 5.0 : 2.5);
-        const beatBounce = playing ? (smoothLow * 6.0 + beatImpulse * 4.5) * (0.65 + songEnergy * 0.4) : 0;
+        const panX = Math.sin(phase * 0.35) * (playing ? 11 : 4);
+        const panY = Math.sin(phase * 0.7) * (playing ? 6 : 2.5);
+        const lowDropY = playing ? (smoothLow * 9 + beatImpulse * 8) * songEnergy : 0;
+        const highLiftY = playing ? smoothHigh * 6 * songEnergy : 0;
 
-        const targetX = slowDriftX + (playing ? Math.sin(beatFloat * Math.PI * 0.5) * beatBounce : 0);
-        const targetY = slowDriftY + (playing ? Math.cos(beatFloat * Math.PI) * (beatBounce * 0.85) : 0);
+        const targetX = panX + (playing ? Math.sin(beatFloat * Math.PI * 0.5) * beatImpulse * 4.5 : 0);
+        const targetY = panY + lowDropY - highLiftY;
+
         const targetScale = playing
-          ? 1.06 + smoothLow * 0.03 + beatImpulse * 0.016
-          : 1.045 + Math.sin(now * 0.0008) * 0.005;
+          ? 1.07 + smoothLow * 0.045 + beatImpulse * 0.025 - smoothHigh * 0.028
+          : 1.05 + Math.sin(now * 0.0007) * 0.005;
 
-        const targetFoldX = playing ? Math.sin(beatFloat * Math.PI * 0.25) * (2.2 * songEnergy) : 0;
-        const targetFoldY = playing ? Math.cos(beatFloat * Math.PI * 0.5) * (2.6 * songEnergy) : 0;
+        const targetFoldX = playing
+          ? Math.sin(phase * 0.4) * (2.6 * songEnergy) + beatImpulse * 1.4
+          : 0;
+        const targetFoldY = playing
+          ? Math.cos(phase * 0.35) * (3.0 * songEnergy)
+          : 0;
 
-        smoothPosterX += (targetX - smoothPosterX) * 0.085;
-        smoothPosterY += (targetY - smoothPosterY) * 0.085;
-        smoothPosterScale += (targetScale - smoothPosterScale) * 0.08;
-        smoothFoldX += (targetFoldX - smoothFoldX) * 0.08;
-        smoothFoldY += (targetFoldY - smoothFoldY) * 0.08;
+        smoothPosterX += (targetX - smoothPosterX) * 0.11;
+        smoothPosterY += (targetY - smoothPosterY) * 0.12;
+        smoothPosterScale += (targetScale - smoothPosterScale) * 0.13;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.09;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.09;
 
         posterRef.current.style.transform = `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
 
-      const baseY = h - (w < 640 ? 132 : 126);
+      const baseY = h - (w < 640 ? 128 : 122);
 
       // Sub-bass atmospheric bloom
       if (smoothLow > 0.02) {
-        const radius = Math.max(w, h) * (0.26 + smoothLow * 0.24 + beatImpulse * 0.1);
+        const radius = Math.max(w, h) * (0.25 + smoothLow * 0.28 + beatImpulse * 0.12);
         const grad = ctx.createRadialGradient(w * 0.5, baseY, 8, w * 0.5, baseY, radius);
-        grad.addColorStop(0, hexToRgba(primary, (0.18 + smoothLow * 0.26) * mixLevel));
+        grad.addColorStop(0, hexToRgba(primary, (0.16 + smoothLow * 0.28) * mixLevel));
         grad.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
@@ -284,72 +380,78 @@ export default function Visualizer({
       for (let i = shockwaves.length - 1; i >= 0; i -= 1) {
         const sw = shockwaves[i];
         sw.r += sw.speed;
-        sw.alpha *= 0.95;
+        sw.alpha *= 0.94;
         if (sw.alpha < 0.015) {
           shockwaves.splice(i, 1);
           continue;
         }
         ctx.save();
         ctx.beginPath();
-        ctx.ellipse(w * 0.5, baseY, sw.r * 2.3, sw.r * 0.48, 0, 0, Math.PI * 2);
+        ctx.ellipse(w * 0.5, baseY, sw.r * 2.3, sw.r * 0.45, 0, 0, Math.PI * 2);
         ctx.strokeStyle = hexToRgba(primary, sw.alpha * mixLevel);
         ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.restore();
       }
 
-      // Aurora-filled primary wave + 3 harmonic silk ribbons
-      drawSilkWave(w, baseY, (10 + smoothLow * 44 + beatImpulse * 14) * mixLevel, 1.4, 1.0, primary, 0.85 + smoothLow * 0.15, 2.8, true);
-      drawSilkWave(w, baseY, (7 + smoothMid * 32) * mixLevel, 2.6, -1.35, secondary, 0.72 + smoothMid * 0.28, 2.0);
-      drawSilkWave(w, baseY, (5 + smoothHigh * 26) * mixLevel, 4.4, 1.9, "#ffffff", 0.62 + smoothHigh * 0.38, 1.4);
-      drawSilkWave(w, baseY - 6, (5 + smoothLow * 18) * mixLevel, 0.9, 0.65, primary, 0.4 + beatImpulse * 0.35, 1.1);
+      // 4. Refined Physics-Driven Silk Wave Visualizer (primary spring wave + 2 clean harmonic ribbons)
+      drawPhysicsWave(w, baseY, primary, 0.86 + smoothLow * 0.14, 2.6, true);
+      drawHarmonicSilk(w, baseY, (8 + smoothMid * 28) * mixLevel, 2.4, -1.3, secondary, 0.68 + smoothMid * 0.28, 1.8);
+      drawHarmonicSilk(w, baseY, (5 + smoothHigh * 22) * mixLevel, 4.2, 1.8, "#ffffff", 0.54 + smoothHigh * 0.36, 1.2);
 
-      // 100 Organic swaying particles
-      const speedMult = playing ? (0.65 + smoothMid * 2.7 + beatImpulse * 5.8) * tempoFactor : 0.16;
+      // 5. Omni-Directional 360° Particles (flow left, right, top, bottom with beat & curl)
+      const speedScalar = playing
+        ? (0.45 + smoothLow * 2.6 + smoothMid * 1.9 + beatImpulse * 4.8) * tempoFactor
+        : 0.16;
+
+      // Global beat-driven wind direction rotates smoothly across all 4 directions
+      const globalFlowAngle = phase * 0.45 + (beatIndex % 4) * (Math.PI * 0.5);
+      const globalPush = playing ? beatImpulse * 0.0014 : 0;
+
       particles.forEach((p, idx) => {
-        p.y -= p.baseSpeed * speedMult;
-        const sway = Math.sin(phase * 0.9 + p.swayOffset) * p.swayAmp * (1 + smoothHigh * 2.5);
-        p.x += sway;
-        if (p.y < -0.05) p.y = 1.04;
-        if (p.x < 0) p.x += 1;
-        if (p.x > 1) p.x -= 1;
+        // Slowly curl each particle's personal direction with the music
+        p.angle += Math.sin(phase * 0.8 + p.turbulenceOffset) * 0.018 * (0.5 + smoothMid * 1.8);
+
+        const targetVx =
+          Math.cos(p.angle) * p.baseSpeed * speedScalar +
+          Math.cos(globalFlowAngle) * globalPush;
+        const targetVy =
+          Math.sin(p.angle) * p.baseSpeed * speedScalar +
+          Math.sin(globalFlowAngle) * globalPush;
+
+        p.vx += (targetVx - p.vx) * 0.14;
+        p.vy += (targetVy - p.vy) * 0.14;
+        p.x += p.vx;
+        p.y += p.vy;
+
+        if (p.x > 1.04) p.x = -0.04;
+        if (p.x < -0.04) p.x = 1.04;
+        if (p.y < -0.04) p.y = 1.04;
+        if (p.y > 1.04) p.y = -0.04;
 
         const px = p.x * w;
         const py = p.y * h;
-        const twinkle = 0.55 + 0.45 * Math.sin(phase * 1.4 + p.twinkleOffset);
-        const radius = p.r * (0.88 + smoothHigh * 0.75 + beatImpulse * 0.65);
+        const twinkle = 0.55 + 0.45 * Math.sin(phase * 1.6 + p.twinkleOffset);
+        const radius = p.r * (0.85 + smoothLow * 0.75 + beatImpulse * 0.65 - smoothHigh * 0.12);
         const pColor = idx % 3 === 0 ? "#ffffff" : idx % 2 === 0 ? secondary : primary;
-        const layerAlpha = p.layer === 0 ? 0.22 : p.layer === 1 ? 0.64 : 0.92;
-        const finalAlpha = layerAlpha * (playing ? 0.55 + smoothHigh * 0.35 + beatImpulse * 0.2 : 0.28) * twinkle;
+        const layerAlpha = p.layer === 0 ? 0.25 : p.layer === 1 ? 0.64 : 0.92;
+        const finalAlpha =
+          layerAlpha * (playing ? 0.5 + intensity * 0.38 + beatImpulse * 0.2 : 0.24) * twinkle;
 
         ctx.save();
-        if (p.layer === 2 && playing) {
-          const tailLen = 9 + beatImpulse * 18 + smoothHigh * 12;
-          const tailGrad = ctx.createLinearGradient(px, py, px - sway * 620, py + tailLen);
-          tailGrad.addColorStop(0, hexToRgba(pColor, finalAlpha * 0.88));
-          tailGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-          ctx.strokeStyle = tailGrad;
-          ctx.lineWidth = Math.max(1, radius * 0.95);
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px - sway * 620, py + tailLen);
-          ctx.stroke();
-        }
-
         if (p.layer === 0) {
-          const orbGrad = ctx.createRadialGradient(px, py, 0, px, py, radius * 2.2);
+          const orbGrad = ctx.createRadialGradient(px, py, 0, px, py, Math.max(1, radius * 2.2));
           orbGrad.addColorStop(0, hexToRgba(pColor, finalAlpha));
           orbGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
           ctx.fillStyle = orbGrad;
           ctx.beginPath();
-          ctx.arc(px, py, radius * 2.2, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1, radius * 2.2), 0, Math.PI * 2);
           ctx.fill();
         } else {
           ctx.shadowColor = hexToRgba(pColor, 0.85);
           ctx.shadowBlur = 11;
           ctx.beginPath();
-          ctx.arc(px, py, radius, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(0.8, radius), 0, Math.PI * 2);
           ctx.fillStyle = hexToRgba(pColor, finalAlpha);
           ctx.fill();
         }

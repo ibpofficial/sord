@@ -2,20 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PLAYLISTS, extractYouTubeId } from "./data/playlists.js";
 import Visualizer from "./components/Visualizer.jsx";
 
-function getSongSignatureBars(track) {
-  if (!track) return [40, 70, 55, 85, 45];
-  const seedStr = `${track.id}-${track.title}`;
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i += 1) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) % 997;
-  }
-  const energy = track.energy ?? 0.8;
-  return [0, 1, 2, 3, 4].map((idx) => {
-    const val = ((hash + idx * 137) % 65) + 30;
-    return Math.min(100, Math.round(val * (0.75 + energy * 0.35)));
-  });
-}
-
 function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return "00:00";
   const total = Math.floor(sec);
@@ -42,6 +28,25 @@ function rgbToHex(r, g, b) {
       .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
       .join("")
   );
+}
+
+function pickRandomPosterForTrack(track, sessionSalt, prevPoster = "") {
+  if (!track) return "/posters/ironman-poster.jpg";
+  if (track.posterUrl) return track.posterUrl;
+  const themes = [
+    "neon-night", "concert-lights", "golden-highway", "desert-sunset",
+    "rain-city", "midnight-ocean", "warm-vinyl", "stage-smoke",
+    "alpine-dusk", "cyber-street", "amber-sky", "velvet-horizon",
+    "thunder-clouds", "tokyo-rain", "sunset-palms", "dark-forest",
+    "city-bokeh", "fire-embers", "starry-ridge", "studio-glow"
+  ];
+  const idx = Math.floor(Math.random() * themes.length);
+  const seed = `${themes[idx]}-${track.id}-${sessionSalt}`;
+  const candidate = `https://picsum.photos/seed/${encodeURIComponent(seed)}/1600/900`;
+  if (candidate === prevPoster) {
+    return `https://picsum.photos/seed/${encodeURIComponent(`${seed}-alt`)}/1600/900`;
+  }
+  return candidate;
 }
 
 function extractPaletteFromImage(imgEl, fallbackHex) {
@@ -123,7 +128,8 @@ export default function App() {
   const [status, setStatus] = useState({ message: "", isError: false, externalUrl: "" });
   const [posterFallback, setPosterFallback] = useState(false);
   const [isPosterSwitching, setIsPosterSwitching] = useState(false);
-  const [detectedPoster, setDetectedPoster] = useState("");
+  const [trackPosters, setTrackPosters] = useState({});
+  const [sessionSalt] = useState(() => Math.random().toString(36).slice(2, 7));
   const [resolvedYtId, setResolvedYtId] = useState(null);
   const [playlistPosters, setPlaylistPosters] = useState({});
   const [palette, setPalette] = useState({
@@ -198,43 +204,36 @@ export default function App() {
     };
   }, [currentTrack, staticYouTubeId]);
 
-  // Automatically fetch a cover poster for each playlist
+  // Assign a unique, high-quality text-free random poster for every song
   useEffect(() => {
-    let cancelled = false;
-    PLAYLISTS.forEach(async (pl) => {
-      const first = pl.tracks?.[0];
-      if (!first) return;
-      const ytId = extractYouTubeId(first.youtubeUrl);
-      if (ytId) {
-        if (!cancelled) {
-          setPlaylistPosters((prev) => ({ ...prev, [pl.id]: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` }));
-        }
-        return;
-      }
-      try {
-        const res = await fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(first.title)}&media=music&entity=song&limit=1`
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        const art = data?.results?.[0]?.artworkUrl100;
-        if (art && !cancelled) {
-          setPlaylistPosters((prev) => ({ ...prev, [pl.id]: art.replace(/100x100bb\.\w+$/, "300x300bb.jpg") }));
-        }
-      } catch {
-        // Keep playlist default poster
-      }
+    if (!currentTrack) return;
+    setPosterFallback(false);
+    setTrackPosters((prev) => {
+      if (prev[currentTrack.id]) return prev;
+      return {
+        ...prev,
+        [currentTrack.id]: pickRandomPosterForTrack(currentTrack, sessionSalt)
+      };
     });
-    return () => {
-      cancelled = true;
-    };
+  }, [currentTrack, sessionSalt]);
+
+  // Assign clean, text-free high-res posters for each playlist in the drawer (no YT thumbnails)
+  useEffect(() => {
+    const next = {};
+    PLAYLISTS.forEach((pl, idx) => {
+      next[pl.id] = `https://picsum.photos/seed/${encodeURIComponent(`${pl.id}-cover-${idx}`)}/800/450`;
+    });
+    setPlaylistPosters(next);
   }, []);
 
   const activePoster = useMemo(() => {
-    if (!activePlaylist) return "/posters/ironman-poster.jpg";
     if (posterFallback) return "/posters/ironman-poster.jpg";
+    if (currentTrack && trackPosters[currentTrack.id]) {
+      return trackPosters[currentTrack.id];
+    }
+    if (!activePlaylist) return "/posters/ironman-poster.jpg";
     return activePlaylist.poster;
-  }, [activePlaylist, posterFallback]);
+  }, [activePlaylist, currentTrack, posterFallback, trackPosters]);
 
   // Pre-fetch the next 2 tracks' YouTube IDs so clicking Next has 0 delay
   useEffect(() => {
@@ -252,7 +251,7 @@ export default function App() {
             ytCacheRef.current[tr.id] = data.videoId;
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     });
 
     return () => {
@@ -407,9 +406,7 @@ export default function App() {
       const previewUrl = item?.previewUrl;
       if (!previewUrl) return false;
 
-      if (item?.artworkUrl100 && !track.posterUrl) {
-        setDetectedPoster(item.artworkUrl100.replace(/100x100bb\.\w+$/, "3000x3000bb.jpg"));
-      }
+      // Artwork handled by random text-free poster system
 
       if (!audioCtxRef.current) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -763,6 +760,7 @@ export default function App() {
           className={`poster-image ${isPosterSwitching ? "is-switching" : ""}`}
           style={{ filter: "url(#water-ripple)" }}
           src={activePoster}
+          crossOrigin="anonymous"
           alt=""
           width="1600"
           height="900"
@@ -832,22 +830,6 @@ export default function App() {
           >
             {currentTrack ? currentTrack.title : "No Track Selected"}
           </h1>
-          {currentTrack ? (
-            <div className="song-signature" aria-hidden="true">
-              <div className="sig-bars">
-                {getSongSignatureBars(currentTrack).map((hPct, idx) => (
-                  <span
-                    key={idx}
-                    className="sig-bar"
-                    style={{
-                      height: `${isPlaying ? hPct : Math.round(hPct * 0.6)}%`,
-                      backgroundColor: idx % 2 === 0 ? palette.primary : "#ffffff"
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
 
           {status.message ? (
             <div className={`status-banner ${status.isError ? "is-error" : ""}`} role="status">
