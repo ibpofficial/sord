@@ -1421,13 +1421,17 @@ export default function App() {
             </div>
             <button
               type="button"
-              className={`skip-intro-pill ${skipIntro ? "is-on" : ""}`}
-              style={skipIntro ? { borderColor: palette.primary, color: palette.primary } : undefined}
-              aria-pressed={skipIntro}
-              title="Skip first 10 seconds of every song"
+              role="switch"
+              className={`skip-intro-toggle ${skipIntro ? "is-on" : ""}`}
+              style={{ "--toggle-accent": palette.primary }}
+              aria-checked={skipIntro}
+              title={skipIntro ? "Skip first 10 seconds: On" : "Skip first 10 seconds: Off"}
               onClick={handleToggleSkipIntro}
             >
-              <span>Skip 10s</span>
+              <span className="skip-intro-label">Skip 10s</span>
+              <span className="toggle-track" aria-hidden="true">
+                <span className="toggle-thumb" />
+              </span>
             </button>
           </div>
 
@@ -1618,19 +1622,19 @@ export default function App() {
                   <button
                     type="button"
                     className={`play-btn ${isPlaying ? "is-playing" : ""}`}
-                    style={isPlaying ? { color: palette.primary } : undefined}
+                    style={{ "--play-accent": palette.primary }}
                     disabled={!currentTrack}
                     aria-label={isPlaying ? "Pause" : "Play"}
                     title={isPlaying ? "Pause (Space)" : "Play (Space)"}
                     onClick={togglePlayPause}
                   >
                     {isPlaying ? (
-                      <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                      <svg className="icon play-icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
                         <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
                         <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
                       </svg>
                     ) : (
-                      <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                      <svg className="icon play-icon is-play" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
                         <path d="M7.5 4.8a1 1 0 011.54-.84l11.2 7.2a1 1 0 010 1.68l-11.2 7.2A1 1 0 017.5 19.2V4.8z" />
                       </svg>
                     )}
