@@ -23,27 +23,78 @@ export function extractYouTubeId(rawUrl) {
 
 const DEFAULT_POSTER = "/posters/ironman-poster.jpg";
 
+function inferTrackVibes(playlistId, title = "", artist = "", bpm = 118, energy = 0.82, customVibes) {
+  if (Array.isArray(customVibes) && customVibes.length > 0) {
+    return customVibes;
+  }
+  const text = `${title} ${artist} ${playlistId}`.toLowerCase();
+  const tags = new Set();
+
+  if (playlistId === "haryanvi" || /dhanda|krish rao|vikram sarkar|bintu pabra|duryodhan|khasa|babbar|vkey|sumit parta|naveen|r maan/.test(text)) {
+    tags.add("haryanvi");
+    tags.add("attitude");
+  }
+  if (/drill|boom|burst|zigana|not guilty|no favours|wake up|mexico|system/.test(text)) {
+    tags.add("pump-up");
+    tags.add("heavy-bass");
+  }
+  if (/black ride|night|dark|swag|tashan|goat|case|clash|wavy|lemonade|badshah|aujla/.test(text) || playlistId === "swag") {
+    tags.add("swag");
+    tags.add("hiphop");
+  }
+  if (/bhangra|dhol|josh|singh|mauja|nagada|tunak|punjabi|diljit|guru|patiala|gabru/.test(text) || playlistId.startsWith("pj") || playlistId === "punjabi" || playlistId === "maxjosh") {
+    tags.add("bhangra");
+    tags.add("josh");
+  }
+  if (/wedding|baraat|maahi|chudiyan|thumakda|gallan|laachi|saj dhaj/.test(text) || playlistId === "wedding" || playlistId === "pjwedding") {
+    tags.add("wedding");
+    tags.add("dance");
+  }
+  if (/oldschool|sukhbir|rdb|mehndi|sadi gali|mundian|jogi|retro/.test(text) || playlistId === "pjoldschool") {
+    tags.add("old-school");
+    tags.add("desi-folk");
+  }
+  if (/challa|tainu|lover|mitti|softly|ishq|masakali|do you know|admirin|rani/.test(text) || energy < 0.76 || bpm < 108) {
+    tags.add("soulful");
+    tags.add("chill");
+  }
+  if (bpm >= 126 || energy >= 0.9) {
+    tags.add("high-energy");
+  } else if (energy >= 0.82) {
+    tags.add("party");
+  }
+
+  if (tags.size === 0) {
+    tags.add("desi-vibe");
+    tags.add("cinematic");
+  }
+  return Array.from(tags).slice(0, 4);
+}
+
 function makeTracks(playlistId, items) {
   return items.map((item, idx) => {
-    if (typeof item === "string") {
-      return {
-        id: `${playlistId}-${idx + 1}`,
-        title: item,
-        artist: "",
-        bpm: 118,
-        energy: 0.82,
-        youtubeUrl: "",
-        posterUrl: ""
-      };
-    }
+    const title = typeof item === "string" ? item : item.title;
+    const artist = typeof item === "string" ? "" : item.artist || "";
+    const bpm = typeof item === "string" ? 118 : item.bpm || 118;
+    const energy = typeof item === "string" ? 0.82 : item.energy ?? 0.82;
+    const vibes = inferTrackVibes(
+      playlistId,
+      title,
+      artist,
+      bpm,
+      energy,
+      typeof item === "string" ? null : item.vibes
+    );
     return {
       id: `${playlistId}-${idx + 1}`,
-      title: item.title,
-      artist: item.artist || "",
-      bpm: item.bpm || 118,
-      energy: item.energy ?? 0.82,
-      youtubeUrl: item.youtubeUrl || "",
-      posterUrl: item.posterUrl || ""
+      title,
+      artist,
+      bpm,
+      energy,
+      vibe: vibes[0],
+      vibes,
+      youtubeUrl: typeof item === "string" ? "" : item.youtubeUrl || "",
+      posterUrl: typeof item === "string" ? "" : item.posterUrl || ""
     };
   });
 }
@@ -375,6 +426,36 @@ export const PLAYLISTS = [
       { title: "Patiala Peg", artist: "Diljit Dosanjh", bpm: 126, energy: 0.92 },
       { title: "Sadi Gali", artist: "Lehmber Hussainpuri", bpm: 128, energy: 0.93 },
       { title: "Singh Is Bliing", artist: "Raftaar, Manj Musik", bpm: 130, energy: 0.95 }
+    ])
+  },
+  {
+    id: "haryanvi-pump-up",
+    name: "Haryanvi Pump Up",
+    poster: DEFAULT_POSTER,
+    accentHex: "#ff5c1b",
+    tracks: makeTracks("haryanvi", [
+      { title: "Not Guilty", artist: "Dhanda Nyoliwala", bpm: 128, energy: 0.94 },
+      { title: "Zigana", artist: "Dhanda Nyoliwala", bpm: 126, energy: 0.92 },
+      { title: "Tough", artist: "Krish Rao", bpm: 124, energy: 0.91 },
+      { title: "Naam Chale", artist: "Vikram Sarkar", bpm: 128, energy: 0.93 },
+      { title: "80 Lakh", artist: "D Naveen", bpm: 124, energy: 0.9 },
+      { title: "Thaat", artist: "Babbar", bpm: 126, energy: 0.91 },
+      { title: "Rao Sahab Drill", artist: "Vkey, SDEE", bpm: 136, energy: 0.96 },
+      { title: "Scene", artist: "Vikram Sarkar", bpm: 124, energy: 0.9 },
+      { title: "Snap", artist: "Sumit Parta", bpm: 126, energy: 0.92 },
+      { title: "Full Set", artist: "Dhanda Nyoliwala", bpm: 128, energy: 0.94 },
+      { title: "System Pe System", artist: "R Maan", bpm: 130, energy: 0.94 },
+      { title: "Old Money", artist: "Khasa Aala Chahar", bpm: 122, energy: 0.89 },
+      { title: "Financer", artist: "Bintu Pabra", bpm: 124, energy: 0.91 },
+      { title: "Burst Mode", artist: "Bintu Pabra", bpm: 132, energy: 0.95 },
+      { title: "Filam", artist: "Duryodhan Rana", bpm: 126, energy: 0.93 },
+      { title: "No Favours", artist: "Dhanda Nyoliwala", bpm: 130, energy: 0.95 },
+      { title: "Boom Shaka", artist: "KR$NA, Dhanda Nyoliwala", bpm: 134, energy: 0.96 },
+      { title: "Maruti", artist: "Dhanda Nyoliwala", bpm: 128, energy: 0.93 },
+      { title: "Wake Up", artist: "Krish Rao", bpm: 132, energy: 0.95 },
+      { title: "Bhid Mat", artist: "Duryodhan Rana", bpm: 126, energy: 0.92 },
+      { title: "Black Ride", artist: "Dhanda Nyoliwala", bpm: 120, energy: 0.91 },
+      { title: "Mexico", artist: "Krish Rao", bpm: 130, energy: 0.94 }
     ])
   }
 ];

@@ -21,6 +21,9 @@ export default function Visualizer({
   burnRef,
   rippleMapRef,
   rippleTurbRef,
+  playlistStripRef,
+  borderRef,
+  isHaryanvi = false,
   bpm = 118,
   energy = 0.82,
   currentTime = 0
@@ -30,6 +33,7 @@ export default function Visualizer({
     isPlaying,
     primaryColor,
     secondaryColor,
+    isHaryanvi,
     bpm,
     energy,
     currentTime
@@ -40,17 +44,20 @@ export default function Visualizer({
       isPlaying,
       primaryColor,
       secondaryColor,
+      isHaryanvi,
       bpm: bpm || 118,
       energy: energy ?? 0.82,
       currentTime
     };
-  }, [isPlaying, primaryColor, secondaryColor, bpm, energy, currentTime]);
+  }, [isPlaying, primaryColor, secondaryColor, isHaryanvi, bpm, energy, currentTime]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const ctx = canvas.getContext("2d");
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isMobileLike =
+      window.innerWidth < 768 || window.matchMedia("(pointer: coarse)").matches;
 
     const freqData = new Uint8Array(128);
     // Physical damped spring-string state for the primary wave
@@ -70,11 +77,14 @@ export default function Visualizer({
     let posterPhase = 0;
     let wavePhase = 0;
     let lastBeatIdx = -1;
-    let smoothPosterScale = 1.06;
+    let smoothPosterScale = 1.1;
     let smoothPosterX = 0;
     let smoothPosterY = 0;
     let smoothFoldX = 0;
     let smoothFoldY = 0;
+    let smoothVibX = 0;
+    let smoothVibY = 0;
+    let smoothVibGlow = 0;
     let smoothRipple = 0;
     let smoothFreqX = 0.012;
     let smoothFreqY = 0.022;
@@ -84,8 +94,9 @@ export default function Visualizer({
     let lastFrameTime = performance.now();
     let rafId = null;
 
-    // 280 fine, realistic ash & hot ember particles (small, organic, zero fake big orbs)
-    const particles = Array.from({ length: 280 }, (_, i) => {
+    // Fine ash & ember particles (scaled for mobile 60fps vs desktop)
+    const particleCount = isMobileLike ? 75 : 220;
+    const particles = Array.from({ length: particleCount }, (_, i) => {
       const isEmber = i % 3 !== 0; // ~67% glowing embers, ~33% drifting ash flakes
       const angle = ((i * 137.508) % 360) * (Math.PI / 180);
       return {
@@ -108,7 +119,8 @@ export default function Visualizer({
     const shockwaves = [];
 
     function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const maxDpr = isMobileLike ? 1.25 : 2;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       canvas.width = Math.floor(window.innerWidth * dpr);
       canvas.height = Math.floor(window.innerHeight * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -123,8 +135,10 @@ export default function Visualizer({
       const span = endX - startX;
 
       ctx.save();
-      ctx.shadowColor = hexToRgba(color, 0.7);
-      ctx.shadowBlur = 12;
+      if (!isMobileLike) {
+        ctx.shadowColor = hexToRgba(color, 0.7);
+        ctx.shadowBlur = 12;
+      }
       ctx.beginPath();
       ctx.lineWidth = lineWidth;
       ctx.strokeStyle = hexToRgba(color, alpha);
@@ -179,8 +193,10 @@ export default function Visualizer({
       }
       ctx.strokeStyle = hexToRgba(color, alpha);
       ctx.lineWidth = lineWidth;
-      ctx.shadowColor = hexToRgba(color, 0.55);
-      ctx.shadowBlur = 10;
+      if (!isMobileLike) {
+        ctx.shadowColor = hexToRgba(color, 0.55);
+        ctx.shadowBlur = 10;
+      }
       ctx.stroke();
       ctx.restore();
     }
@@ -202,6 +218,7 @@ export default function Visualizer({
         isPlaying: playing,
         primaryColor: primary,
         secondaryColor: secondary,
+        isHaryanvi: haryanviMode,
         bpm: songBpm,
         energy: songEnergy,
         currentTime: songTime
@@ -333,73 +350,123 @@ export default function Visualizer({
       waveY[0] = 0;
       waveY[WAVE_NODES - 1] = 0;
 
-      // 1. Dynamic Poster Waves (wide deep waves on lows, tight ripples on highs)
-      if (rippleMapRef?.current) {
+      // 1. Dynamic Poster Waves (desktop only; boosted fluid water waves for Haryanvi)
+      if (!isMobileLike && rippleMapRef?.current) {
+        const waterBoost = haryanviMode ? 1.65 : 1;
         const targetRipple = playing
-          ? (beatImpulse * 24 + smoothLow * 16 - smoothHigh * 4) * songEnergy
+          ? (beatImpulse * 26 + smoothLow * 18 - smoothHigh * 4) * songEnergy * waterBoost
           : 0;
-        smoothRipple += (Math.max(0, targetRipple) - smoothRipple) * 0.18;
+        smoothRipple += (Math.max(0, targetRipple) - smoothRipple) * 0.2;
         rippleMapRef.current.setAttribute("scale", smoothRipple.toFixed(2));
       }
-      if (rippleTurbRef?.current && playing) {
-        const targetFx = 0.009 + smoothHigh * 0.012 - smoothLow * 0.003;
-        const targetFy = 0.016 + smoothHigh * 0.016 + Math.cos(wavePhase * 0.4) * 0.003;
-        smoothFreqX += (Math.max(0.004, targetFx) - smoothFreqX) * 0.15;
-        smoothFreqY += (Math.max(0.008, targetFy) - smoothFreqY) * 0.15;
+      if (!isMobileLike && rippleTurbRef?.current && playing) {
+        const targetFx = (haryanviMode ? 0.011 : 0.009) + smoothHigh * 0.013 - smoothLow * 0.003;
+        const targetFy = (haryanviMode ? 0.02 : 0.016) + smoothHigh * 0.018 + Math.cos(wavePhase * 0.45) * 0.004;
+        smoothFreqX += (Math.max(0.004, targetFx) - smoothFreqX) * 0.16;
+        smoothFreqY += (Math.max(0.008, targetFy) - smoothFreqY) * 0.16;
         rippleTurbRef.current.setAttribute(
           "baseFrequency",
           `${smoothFreqX.toFixed(4)} ${smoothFreqY.toFixed(4)}`
         );
       }
 
-      // 2. Film-Burn / Solar Flare overlay
+      // 2. Film-Burn / Solar Flare overlay (warmer & stronger fire glow on Haryanvi)
       if (burnRef?.current) {
-        const targetBurn = playing ? Math.min(0.65, (beatImpulse * 0.46 + smoothLow * 0.28) * songEnergy) : 0;
+        const burnBoost = haryanviMode ? 1.35 : 1;
+        const targetBurn = playing
+          ? Math.min(0.78, (beatImpulse * 0.48 + smoothLow * 0.3) * songEnergy * burnBoost)
+          : 0;
         smoothBurn += (targetBurn - smoothBurn) * 0.16;
         burnRef.current.style.opacity = smoothBurn.toFixed(3);
-        burnRef.current.style.transform = `scale(${(1 + smoothBurn * 0.14).toFixed(3)})`;
+        burnRef.current.style.transform = `scale(${(1 + smoothBurn * 0.16).toFixed(3)})`;
       }
 
-      // 3. Smooth Beat-Locked Motion Poster + Joshila Beat Shake (zero choppy snapping)
+      // 2b. Soft, smooth bass-reactive border vibration (no harsh jumps)
+      if (borderRef?.current) {
+        const targetVibAmp =
+          haryanviMode && playing
+            ? (beatImpulse * 1.9 + dropBurst * 1.4 + smoothLow * 1.1) * songEnergy
+            : 0;
+        const targetVx = Math.sin(now * 0.022) * targetVibAmp;
+        const targetVy = Math.cos(now * 0.031) * targetVibAmp;
+        const targetGlow =
+          haryanviMode && playing
+            ? Math.min(0.72, 0.22 + beatImpulse * 0.32 + smoothLow * 0.22)
+            : 0;
+
+        smoothVibX += (targetVx - smoothVibX) * 0.14;
+        smoothVibY += (targetVy - smoothVibY) * 0.14;
+        smoothVibGlow += (targetGlow - smoothVibGlow) * 0.12;
+
+        if (smoothVibGlow > 0.01) {
+          borderRef.current.style.transform = `translate3d(${smoothVibX.toFixed(2)}px, ${smoothVibY.toFixed(2)}px, 0)`;
+          borderRef.current.style.boxShadow = `inset 0 0 ${(20 + smoothVibGlow * 28).toFixed(0)}px ${hexToRgba(primary, smoothVibGlow)}, inset 0 0 ${(6 + smoothVibGlow * 8).toFixed(0)}px rgba(255, 92, 27, ${Math.min(0.7, smoothVibGlow + 0.1).toFixed(2)})`;
+        } else {
+          borderRef.current.style.transform = "translate3d(0px, 0px, 0)";
+          borderRef.current.style.boxShadow = "none";
+        }
+      }
+
+      // 3. Fluid Motion Poster (smooth here-and-there drift + breathing zoom, zero sudden cuts)
       if (posterRef?.current) {
-        const beatKick = Math.exp(-beatFrac * 5.2);
-        const panAmpX = playing ? (10 + intensity * 10) * songEnergy : 4;
-        const panAmpY = playing ? (6 + intensity * 7) * songEnergy : 2.5;
-        const panX = Math.sin(posterPhase * 0.65) * panAmpX;
-        const panY = Math.cos(posterPhase * 1.05) * panAmpY;
+        const panAmpX = playing ? (22 + intensity * 14) * (0.7 + songEnergy * 0.3) : 8;
+        const panAmpY = playing ? (14 + intensity * 10) * (0.7 + songEnergy * 0.3) : 5;
+        const panX =
+          (Math.sin(posterPhase * 0.42) * 0.72 + Math.cos(posterPhase * 0.23) * 0.28) * panAmpX;
+        const panY =
+          (Math.cos(posterPhase * 0.37) * 0.72 + Math.sin(posterPhase * 0.19) * 0.28) * panAmpY;
 
-        // Smooth beat-locked micro-shake on joshila/high-energy beats
-        const joshShakeAmp = playing && (songEnergy >= 0.8 || beatImpulse > 0.35)
-          ? (beatImpulse * 5.5 + beatKick * 3.5) * songEnergy
-          : 0;
-        const shakeX = Math.sin(beatFloat * Math.PI * 2) * joshShakeAmp;
-        const shakeY = Math.cos(beatFloat * Math.PI * 4) * (joshShakeAmp * 0.7);
+        // Soft, continuous micro-sway on bass without discontinuous beat-wrap snaps
+        const softSway = playing ? (beatImpulse * 2.4 + smoothLow * 2.0) * songEnergy : 0;
+        const swayX = Math.sin(posterPhase * 2.1) * softSway;
+        const swayY = Math.cos(posterPhase * 1.7) * softSway;
 
-        const targetX = panX + shakeX;
-        const targetY = panY + shakeY + (playing ? smoothLow * 6 - smoothHigh * 4 : 0);
+        const targetX = panX + swayX;
+        const targetY = panY + swayY + (playing ? smoothLow * 4 - smoothHigh * 2.5 : 0);
 
-        // Butter-smooth beat-synced zoom pulse (never sudden/choppy)
+        // Smooth Ken Burns + bass zoom (base 1.10 prevents edge gaps while panning)
+        const breathZoom = Math.sin(posterPhase * 0.34) * 0.032;
         const targetScale = playing
-          ? 1.07 + smoothLow * 0.042 + beatKick * 0.024 * songEnergy + dropBurst * 0.024 - smoothHigh * 0.018
-          : 1.05 + Math.sin(now * 0.0007) * 0.005;
+          ? 1.1 + breathZoom + smoothLow * 0.048 + beatImpulse * 0.018 * songEnergy - smoothHigh * 0.012
+          : 1.07 + Math.sin(now * 0.00055) * 0.012;
 
         const targetFoldX = playing
-          ? Math.sin(posterPhase * 0.6) * (2.5 * songEnergy) + beatKick * 1.1
+          ? Math.sin(posterPhase * 0.45) * (2.2 * songEnergy)
           : 0;
         const targetFoldY = playing
-          ? Math.cos(posterPhase * 0.52) * (2.8 * songEnergy)
+          ? Math.cos(posterPhase * 0.38) * (2.4 * songEnergy)
           : 0;
 
-        smoothPosterX += (targetX - smoothPosterX) * 0.1;
-        smoothPosterY += (targetY - smoothPosterY) * 0.1;
-        smoothPosterScale += (targetScale - smoothPosterScale) * 0.095;
-        smoothFoldX += (targetFoldX - smoothFoldX) * 0.085;
-        smoothFoldY += (targetFoldY - smoothFoldY) * 0.085;
+        smoothPosterX += (targetX - smoothPosterX) * 0.045;
+        smoothPosterY += (targetY - smoothPosterY) * 0.045;
+        smoothPosterScale += (targetScale - smoothPosterScale) * 0.05;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.045;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.045;
 
-        posterRef.current.style.transform = `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
+        posterRef.current.style.transform = isMobileLike
+          ? `translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`
+          : `perspective(1200px) rotateX(${smoothFoldX.toFixed(2)}deg) rotateY(${smoothFoldY.toFixed(2)}deg) translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`;
       }
 
       const baseY = h - (w < 640 ? 128 : 122);
+
+      // 3b. Individual staggered bounce on playlist icons when bass drop hits
+      if (playlistStripRef?.current) {
+        const tiles = playlistStripRef.current.children;
+        const dropForce = playing ? Math.min(1.25, dropBurst * 1.15 + beatImpulse * 0.55) * songEnergy : 0;
+        for (let i = 0; i < tiles.length; i += 1) {
+          const tile = tiles[i];
+          if (dropForce > 0.04) {
+            const wave = Math.abs(Math.sin(beatFloat * Math.PI * 1.25 + i * 1.37));
+            const lift = -(2 + wave * 14 * dropForce);
+            const pop = 1 + wave * 0.12 * dropForce;
+            const tilt = Math.sin(beatFloat * Math.PI + i * 2.1) * (3.2 * dropForce);
+            tile.style.transform = `translate3d(0, ${lift.toFixed(1)}px, 0) scale(${pop.toFixed(3)}) rotate(${tilt.toFixed(2)}deg)`;
+          } else if (tile.style.transform) {
+            tile.style.transform = "";
+          }
+        }
+      }
 
       // Sub-bass atmospheric bloom
       if (smoothLow > 0.02) {
@@ -434,14 +501,15 @@ export default function Visualizer({
       drawHarmonicSilk(w, baseY, (8 + smoothMid * 28) * mixLevel, 2.4, -1.3, secondary, 0.68 + smoothMid * 0.28, 1.8);
       drawHarmonicSilk(w, baseY, (5 + smoothHigh * 22) * mixLevel, 4.2, 1.8, "#ffffff", 0.54 + smoothHigh * 0.36, 1.2);
 
-      // 5. Omni-Directional 360° Particles (flow left, right, top, bottom with beat & curl)
+      // 5. Omni-Directional 360° Particles (boosted fire ash & embers for Haryanvi)
+      const fireBoost = haryanviMode ? 1.4 : 1;
       const speedScalar = playing
-        ? (0.45 + smoothLow * 2.6 + smoothMid * 1.9 + beatImpulse * 4.8) * tempoFactor
+        ? (0.45 + smoothLow * 2.6 + smoothMid * 1.9 + beatImpulse * 4.8) * tempoFactor * fireBoost
         : 0.16;
 
       // Global beat-driven wind direction rotates smoothly across all 4 directions
       const globalFlowAngle = phase * 0.45 + (beatIndex % 4) * (Math.PI * 0.5);
-      const globalPush = playing ? beatImpulse * 0.0014 : 0;
+      const globalPush = playing ? beatImpulse * 0.0014 * fireBoost : 0;
 
       particles.forEach((p, idx) => {
         p.angle += Math.sin(phase * 0.9 + p.turbulenceOffset) * 0.022 * (0.5 + smoothMid * 1.8);
@@ -453,7 +521,7 @@ export default function Visualizer({
         const targetVy =
           Math.sin(p.angle) * p.baseSpeed * speedScalar +
           Math.sin(globalFlowAngle) * globalPush -
-          (p.isEmber && playing ? 0.00025 * (0.5 + smoothLow * 1.5) : 0);
+          (p.isEmber && playing ? 0.00028 * fireBoost * (0.5 + smoothLow * 1.5) : 0);
 
         p.vx += (targetVx - p.vx) * 0.14;
         p.vy += (targetVy - p.vy) * 0.14;
@@ -467,13 +535,12 @@ export default function Visualizer({
 
         const px = p.x * w;
         const py = p.y * h;
-        // Organic irregular ember flicker / ash shimmer
         const flicker =
           0.48 +
           0.32 * Math.sin(phase * 2.4 + p.flickerOffset) +
           0.2 * Math.cos(phase * 4.1 + p.flickerOffset * 1.7);
 
-        const sizeMult = 0.85 + smoothLow * 0.45 + beatImpulse * 0.35;
+        const sizeMult = (0.85 + smoothLow * 0.45 + beatImpulse * 0.35) * (haryanviMode ? 1.22 : 1);
 
         ctx.save();
         ctx.translate(px, py);
@@ -481,19 +548,27 @@ export default function Visualizer({
 
         if (p.isEmber) {
           const emberColor =
-            idx % 5 === 0 ? "#fff3d1" : idx % 2 === 0 ? primary : secondary;
+            haryanviMode && idx % 3 === 0
+              ? "#ff5c1b"
+              : idx % 5 === 0
+                ? "#fff3d1"
+                : idx % 2 === 0
+                  ? primary
+                  : secondary;
           const alpha =
-            Math.min(0.92, (playing ? 0.42 + intensity * 0.38 + beatImpulse * 0.25 : 0.22) * flicker);
-          ctx.shadowColor = hexToRgba(emberColor, 0.85);
-          ctx.shadowBlur = 5 + beatImpulse * 4;
+            Math.min(0.95, (playing ? 0.42 + intensity * 0.38 + beatImpulse * 0.28 : 0.22) * flicker * (haryanviMode ? 1.18 : 1));
+          ctx.fillStyle = hexToRgba(emberColor, alpha * 0.32);
+          ctx.beginPath();
+          ctx.arc(0, 0, p.rx * sizeMult * 2.3, 0, Math.PI * 2);
+          ctx.fill();
           ctx.fillStyle = hexToRgba(emberColor, alpha);
           ctx.beginPath();
           ctx.ellipse(0, 0, p.rx * sizeMult, p.ry * sizeMult, 0, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Subtle realistic ash flake
-          const ashAlpha = Math.min(0.45, (playing ? 0.22 + intensity * 0.18 : 0.12) * flicker);
-          ctx.fillStyle = idx % 2 === 0 ? `rgba(218, 214, 206, ${ashAlpha.toFixed(3)})` : `rgba(148, 144, 138, ${ashAlpha.toFixed(3)})`;
+          // Subtle realistic ash flake (denser & warmer on Haryanvi)
+          const ashAlpha = Math.min(haryanviMode ? 0.62 : 0.45, (playing ? 0.22 + intensity * 0.22 : 0.12) * flicker);
+          ctx.fillStyle = idx % 2 === 0 ? `rgba(224, 218, 208, ${ashAlpha.toFixed(3)})` : `rgba(165, 148, 136, ${ashAlpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.ellipse(0, 0, p.rx * sizeMult, p.ry * sizeMult, 0, 0, Math.PI * 2);
           ctx.fill();
@@ -507,7 +582,7 @@ export default function Visualizer({
       window.removeEventListener("resize", resize);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [analyserRef, posterRef, burnRef, rippleMapRef, rippleTurbRef]);
+  }, [analyserRef, posterRef, burnRef, rippleMapRef, rippleTurbRef, playlistStripRef, borderRef]);
 
   return <canvas ref={canvasRef} className="audio-visualizer" aria-hidden="true" />;
 }

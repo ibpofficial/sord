@@ -21,6 +21,88 @@ function shuffleTracks(items) {
   return copy;
 }
 
+const ALL_MIX_TRACKS = PLAYLISTS.flatMap((pl) =>
+  pl.tracks.map((t) => ({
+    ...t,
+    sourcePlaylistId: pl.id,
+    sourcePlaylistName: pl.name,
+  }))
+);
+
+function getTrackVibe(track, playlistId = "") {
+  if (!track) return "retro";
+  const text = `${track.title || ""} ${track.artist || ""} ${playlistId || track.sourcePlaylistId || ""}`.toLowerCase();
+  const bpm = track.bpm || 118;
+  const energy = track.energy ?? 0.82;
+  if (
+    /lover|challa|mitti|softly|ishq|tainu|masakali|zoobi|manwa|do you know|admirin|back|rani/.test(text) ||
+    energy < 0.76 ||
+    bpm < 108
+  ) {
+    return "soul";
+  }
+  if (
+    /swag|attitude|goat|case|clash|badshah|aujla|dj|mercy|born to shine|wavy|lemonade/.test(text) ||
+    /swag/.test(playlistId || track.sourcePlaylistId || "")
+  ) {
+    return "swag";
+  }
+  if (
+    /oldschool|folk|rdb|sukhbir|mehndi|kalandar|ghoomar|desert|bhangra|dhol|josh|party|wedding|nagada|mauja|patiala|tauba|tunak/.test(text) ||
+    energy >= 0.88 ||
+    bpm >= 124
+  ) {
+    return "josh";
+  }
+  return "retro";
+}
+
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function pickVibeNextIndex(queue, currentIndex, playedIdsSet, skippedIdsSet, vibeProfile, likedSet) {
+  if (!queue.length) return 0;
+  const candidates = [];
+  for (let i = 0; i < queue.length; i += 1) {
+    if (i === currentIndex) continue;
+    const t = queue[i];
+    if (!t) continue;
+
+    // Never suggest skipped songs if better options exist; heavily penalize played songs
+    let score = skippedIdsSet.has(t.id) ? -50 : playedIdsSet.has(t.id) ? -8 : 6;
+
+    const tags = Array.isArray(t.vibes) && t.vibes.length ? t.vibes : [getTrackVibe(t)];
+    if (vibeProfile && vibeProfile.interactions > 0) {
+      let tagAffinity = 0;
+      tags.forEach((tag) => {
+        tagAffinity += vibeProfile.tagScores?.[tag] || 0;
+      });
+      score += Math.max(-18, Math.min(18, tagAffinity * 1.6));
+
+      if (vibeProfile.positiveCount > 0) {
+        const bpmDiff = Math.abs((t.bpm || 118) - (vibeProfile.avgBpm || 118));
+        score += Math.max(0, 2.5 - bpmDiff / 14);
+        const energyDiff = Math.abs((t.energy ?? 0.82) - (vibeProfile.avgEnergy ?? 0.82));
+        score += Math.max(0, 2.5 - energyDiff * 8);
+      }
+      if (likedSet.has(t.id)) score += 2.2;
+    }
+
+    score += Math.random() * 1.6;
+    candidates.push({ idx: i, score });
+  }
+  if (!candidates.length) return (currentIndex + 1) % queue.length;
+  candidates.sort((a, b) => b.score - a.score);
+  const topPool = candidates.slice(0, Math.min(3, candidates.length));
+  return topPool[Math.floor(Math.random() * topPool.length)].idx;
+}
+
 function rgbToHex(r, g, b) {
   return (
     "#" +
@@ -28,6 +110,83 @@ function rgbToHex(r, g, b) {
       .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
       .join("")
   );
+}
+
+function buildPosterQueryForTrack(track, playlistId = "", salt = 0) {
+  const title = (track?.title || "").toLowerCase();
+  const artist = (track?.artist || "").toLowerCase();
+  const vibes = Array.isArray(track?.vibes) ? track.vibes : [];
+  const isHaryanvi =
+    playlistId === "haryanvi-pump-up" ||
+    track?.sourcePlaylistId === "haryanvi-pump-up" ||
+    vibes.includes("haryanvi");
+
+  if (isHaryanvi) {
+    if (/black ride|maruti|80 lakh|full set/.test(title)) {
+      const carQueries = [
+        "black suv car night road",
+        "mahindra thar suv india",
+        "black luxury car headlights night",
+        "suv offroad dust india"
+      ];
+      return carQueries[salt % carQueries.length];
+    }
+    if (/mexico/.test(title)) return "desert highway muscle car sunset";
+    if (/wake up|burst mode|tough/.test(title)) {
+      return salt % 2 === 0 ? "sports car smoke drift night" : "dark gym barbell dramatic light";
+    }
+    const haryanviPool = [
+      "mahindra thar suv india",
+      "black suv car night highway",
+      "indian royal fort night lights",
+      "royal enfield motorcycle highway india",
+      "luxury black car street night",
+      "offroad jeep dust sunset india",
+      "indian palace architecture dramatic"
+    ];
+    return haryanviPool[salt % haryanviPool.length];
+  }
+
+  if (vibes.includes("soulful") || vibes.includes("chill") || /challa|tainu|lover|softly|ishq|mitti/.test(title)) {
+    const soulPool = [
+      "rainy night neon street reflection",
+      "golden hour ocean waves sunset",
+      "misty mountains sunrise india",
+      "moonlit calm lake night"
+    ];
+    return soulPool[salt % soulPool.length];
+  }
+
+  if (vibes.includes("wedding") || vibes.includes("dance") || /wedding|baraat|maahi|chudiyan|saj dhaj|thumakda/.test(title)) {
+    const wedPool = [
+      "indian wedding lights decoration night",
+      "diwali fireworks night celebration",
+      "indian palace lights evening"
+    ];
+    return wedPool[salt % wedPool.length];
+  }
+
+  if (vibes.includes("swag") || vibes.includes("hiphop") || /tashan|dhoom|pathaan|swag|goat|aujla|badshah/.test(title)) {
+    const swagPool = [
+      "sports car neon city night",
+      "supercar headlights dark road",
+      "mumbai skyline night lights",
+      "night highway city lights blur"
+    ];
+    return swagPool[salt % swagPool.length];
+  }
+
+  if (vibes.includes("bhangra") || vibes.includes("josh") || vibes.includes("old-school")) {
+    const joshPool = [
+      "concert stage laser lights crowd",
+      "bonfire sparks night glow",
+      "punjab golden fields sunset india",
+      "festival crowd lights night"
+    ];
+    return joshPool[salt % joshPool.length];
+  }
+
+  return `${track?.title || "music"} ${artist || "concert"} night lights`.trim();
 }
 
 function pickRandomPosterForTrack(track, sessionSalt, playlistId = "", prevPoster = "") {
@@ -150,6 +309,7 @@ function extractPaletteFromImage(imgEl, fallbackHex) {
 
 export default function App() {
   const [activePlaylist, setActivePlaylist] = useState(PLAYLISTS[0] || null);
+  const [mixAllMode, setMixAllMode] = useState(false);
   const [queue, setQueue] = useState(() =>
     PLAYLISTS[0] ? shuffleTracks(PLAYLISTS[0].tracks) : []
   );
@@ -160,10 +320,27 @@ export default function App() {
   const [volume, setVolume] = useState(0.8);
   const [isMuted, setIsMuted] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(true);
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(true);
+  const [isVibeMatched, setIsVibeMatched] = useState(false);
+  const [likedIds, setLikedIds] = useState(() => loadJsonStorage("sord_liked_tracks_v1", []));
+  const [vibeProfile, setVibeProfile] = useState(() =>
+    loadJsonStorage("sord_vibe_profile_v1", {
+      interactions: 0,
+      positiveCount: 0,
+      avgBpm: 118,
+      avgEnergy: 0.82,
+      tagScores: {}
+    })
+  );
+  const [skippedIds, setSkippedIds] = useState(() => loadJsonStorage("sord_skipped_tracks_v1", []));
   const [status, setStatus] = useState({ message: "", isError: false, externalUrl: "" });
   const [posterFallback, setPosterFallback] = useState(false);
   const [isPosterSwitching, setIsPosterSwitching] = useState(false);
+  const [swipeState, setSwipeState] = useState({
+    active: false,
+    dx: 0,
+    phase: "idle" // 'idle' | 'dragging' | 'out-left' | 'out-right' | 'in'
+  });
   const [trackPosters, setTrackPosters] = useState({});
   const [sessionSalt] = useState(() => Math.random().toString(36).slice(2, 7));
   const [resolvedYtId, setResolvedYtId] = useState(null);
@@ -178,6 +355,8 @@ export default function App() {
   const burnRef = useRef(null);
   const rippleMapRef = useRef(null);
   const rippleTurbRef = useRef(null);
+  const playlistStripRef = useRef(null);
+  const vibeBorderRef = useRef(null);
   const ytCacheRef = useRef({});
   const ytHostRef = useRef(null);
   const ytPlayerRef = useRef(null);
@@ -194,9 +373,114 @@ export default function App() {
   const audioRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
+  const playedIdsRef = useRef(new Set());
+  const skippedIdsRef = useRef(new Set(skippedIds));
+  const vibeRecordedTrackRef = useRef("");
+  const listenSecondsRef = useRef(0);
+  const swipeStartRef = useRef({ active: false, x: 0, y: 0, locked: false });
+
+  const isMobileDevice = useMemo(
+    () =>
+      typeof window !== "undefined" &&
+      (window.innerWidth < 768 || window.matchMedia?.("(pointer: coarse)")?.matches),
+    []
+  );
+
+  const likedSet = useMemo(() => new Set(likedIds), [likedIds]);
+
+  const recordVibeSignal = useCallback((track, weight = 1) => {
+    if (!track) return;
+    const tags = Array.isArray(track.vibes) && track.vibes.length ? track.vibes : [getTrackVibe(track)];
+    const bpm = track.bpm || 118;
+    const energy = track.energy ?? 0.82;
+
+    if (weight < 0) {
+      skippedIdsRef.current.add(track.id);
+      setSkippedIds((prev) => {
+        if (prev.includes(track.id)) return prev;
+        const next = [...prev.slice(-60), track.id];
+        try {
+          localStorage.setItem("sord_skipped_tracks_v1", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    } else {
+      skippedIdsRef.current.delete(track.id);
+    }
+
+    setVibeProfile((prev) => {
+      const nextTagScores = { ...(prev.tagScores || {}) };
+      tags.forEach((tag) => {
+        nextTagScores[tag] = Math.max(-12, Math.min(20, (nextTagScores[tag] || 0) + weight));
+      });
+      const prevPos = prev.positiveCount || 0;
+      const nextPos = weight > 0 ? prevPos + weight : prevPos;
+      const next = {
+        interactions: (prev.interactions || 0) + 1,
+        positiveCount: nextPos,
+        avgBpm: weight > 0 ? ((prev.avgBpm || 118) * prevPos + bpm * weight) / nextPos : prev.avgBpm || 118,
+        avgEnergy: weight > 0 ? ((prev.avgEnergy ?? 0.82) * prevPos + energy * weight) / nextPos : prev.avgEnergy ?? 0.82,
+        tagScores: nextTagScores
+      };
+      try {
+        localStorage.setItem("sord_vibe_profile_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleLike = useCallback(() => {
+    const tr = currentTrackRef.current;
+    if (!tr) return;
+    setLikedIds((prev) => {
+      const exists = prev.includes(tr.id);
+      const next = exists ? prev.filter((id) => id !== tr.id) : [...prev, tr.id];
+      try {
+        localStorage.setItem("sord_liked_tracks_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      if (!exists) recordVibeSignal(tr, 3);
+      return next;
+    });
+  }, [recordVibeSignal]);
 
   const currentTrack = queue[queueIndex] || null;
   currentTrackRef.current = currentTrack;
+  const isHaryanvi = Boolean(
+    currentTrack?.id?.startsWith("haryanvi-") ||
+    currentTrack?.sourcePlaylistId === "haryanvi-pump-up" ||
+    (!mixAllMode && activePlaylist?.id === "haryanvi-pump-up")
+  );
+
+  // Track listening duration; if user listens >= 35s or >= 55% of a song, learn their vibe
+  useEffect(() => {
+    listenSecondsRef.current = 0;
+    vibeRecordedTrackRef.current = "";
+    if (currentTrack?.id) playedIdsRef.current.add(currentTrack.id);
+  }, [currentTrack?.id]);
+
+  useEffect(() => {
+    if (!isPlaying || !currentTrack) return undefined;
+    const id = window.setInterval(() => {
+      listenSecondsRef.current += 1;
+      const dur = duration || 0;
+      const ratio = dur > 10 ? currentTime / dur : 0;
+      if (
+        vibeRecordedTrackRef.current !== currentTrack.id &&
+        (listenSecondsRef.current >= 35 || ratio >= 0.55)
+      ) {
+        vibeRecordedTrackRef.current = currentTrack.id;
+        recordVibeSignal(currentTrack, 1.5);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentTrack, currentTime, duration, recordVibeSignal]);
+
   const staticYouTubeId = useMemo(
     () => (currentTrack ? extractYouTubeId(currentTrack.youtubeUrl) : null),
     [currentTrack]
@@ -204,7 +488,7 @@ export default function App() {
   const currentYouTubeId = staticYouTubeId || resolvedYtId;
   pendingVideoIdRef.current = currentYouTubeId;
 
-  // Automatically resolve full-length YouTube videoId for tracks without a hardcoded youtubeUrl
+  // Automatically resolve full-length YouTube videoId with fast fallback to iTunes audio on mobile/local
   useEffect(() => {
     if (!currentTrack) {
       setResolvedYtId(null);
@@ -223,47 +507,96 @@ export default function App() {
     let cancelled = false;
     setResolvedYtId(null);
     const term = currentTrack.artist ? `${currentTrack.title} ${currentTrack.artist}` : currentTrack.title;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 1800);
 
-    fetch(`/.netlify/functions/yt-search?q=${encodeURIComponent(term)}`)
+    fetch(`/.netlify/functions/yt-search?q=${encodeURIComponent(term)}`, {
+      signal: controller.signal
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        window.clearTimeout(timeoutId);
         if (cancelled) return;
         if (data?.videoId) {
           ytCacheRef.current[currentTrack.id] = data.videoId;
           setResolvedYtId(data.videoId);
+        } else if (pendingPlayRef.current && fallbackRef.current) {
+          fallbackRef.current(currentTrack, true);
         }
       })
       .catch(() => {
-        // Fallback handled in playback effect
+        window.clearTimeout(timeoutId);
+        if (!cancelled && pendingPlayRef.current && fallbackRef.current) {
+          fallbackRef.current(currentTrack, true);
+        }
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [currentTrack, staticYouTubeId]);
 
-  // Assign a unique, high-quality text-free random poster for every song & preload next 2
+  // Assign a unique, high-quality text-free poster matched to song name & vibe (via Openverse + preload next 2)
   useEffect(() => {
-    if (!currentTrack) return;
+    if (!currentTrack) return undefined;
     setPosterFallback(false);
+    let cancelled = false;
+
+    const resolveTrackPoster = async (tr, idxOffset) => {
+      if (!tr || tr.posterUrl) return;
+      const salt = Math.floor(Math.random() * 100) + idxOffset;
+      const query = buildPosterQueryForTrack(tr, activePlaylist?.id || "", salt);
+      try {
+        const res = await fetch(
+          `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&aspect_ratio=wide&size=large&mature=false&page_size=12`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const valid = (data?.results || []).filter(
+          (r) =>
+            r?.url &&
+            !/\.svg(\?|$)/i.test(r.url) &&
+            (r.width || 1000) >= (r.height || 700)
+        );
+        if (!valid.length || cancelled) return;
+        const chosen = valid[Math.floor(Math.random() * Math.min(6, valid.length))];
+        if (!chosen?.url || cancelled) return;
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          if (!cancelled) {
+            setTrackPosters((prev) => ({ ...prev, [tr.id]: chosen.url }));
+          }
+        };
+        img.src = chosen.url;
+      } catch {
+        // Fallback already set via pickRandomPosterForTrack
+      }
+    };
+
     setTrackPosters((prev) => {
       const nextMap = { ...prev };
       if (!nextMap[currentTrack.id]) {
         nextMap[currentTrack.id] = pickRandomPosterForTrack(currentTrack, sessionSalt, activePlaylist?.id || "");
+        resolveTrackPoster(currentTrack, 0);
       }
       const next1 = queue[(queueIndex + 1) % Math.max(1, queue.length)];
       const next2 = queue[(queueIndex + 2) % Math.max(1, queue.length)];
-      [next1, next2].forEach((tr) => {
+      [next1, next2].forEach((tr, i) => {
         if (tr && !nextMap[tr.id]) {
           const url = pickRandomPosterForTrack(tr, sessionSalt, activePlaylist?.id || "");
           nextMap[tr.id] = url;
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.src = url;
+          resolveTrackPoster(tr, i + 1);
         }
       });
       return nextMap;
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [activePlaylist?.id, currentTrack, queue, queueIndex, sessionSalt]);
 
   // Assign clean, text-free high-res posters for each playlist in the drawer (no YT thumbnails)
@@ -399,8 +732,29 @@ export default function App() {
     }, stepMs);
   }, []);
 
-  const handleNext = useCallback(async () => {
-    if (!activePlaylist || queue.length === 0) return;
+  const handleNext = useCallback(async (completedNormally = false) => {
+    if (queue.length === 0) return;
+    const tr = currentTrackRef.current;
+    if (tr) {
+      if (completedNormally) {
+        if (vibeRecordedTrackRef.current !== tr.id) {
+          vibeRecordedTrackRef.current = tr.id;
+          recordVibeSignal(tr, 2.2);
+        }
+      } else {
+        const dur = duration || 0;
+        const ratio = dur > 10 ? currentTime / dur : 0;
+        const isEarlySkip = listenSecondsRef.current < 22 && ratio < 0.35;
+        if (isEarlySkip) {
+          vibeRecordedTrackRef.current = tr.id;
+          recordVibeSignal(tr, -2.2);
+        } else if (vibeRecordedTrackRef.current !== tr.id && listenSecondsRef.current >= 22) {
+          vibeRecordedTrackRef.current = tr.id;
+          recordVibeSignal(tr, 1.2);
+        }
+      }
+    }
+
     isTransitioningRef.current = true;
     await fadeOutCurrentAudio();
 
@@ -408,17 +762,30 @@ export default function App() {
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
 
-    if (queueIndex + 1 >= queue.length) {
-      const nextList = shuffleOn
-        ? shuffleTracks(activePlaylist.tracks)
-        : activePlaylist.tracks.slice();
+    const useSmartVibe = mixAllMode || shuffleOn || (vibeProfile.interactions || 0) > 0;
+    if (useSmartVibe) {
+      const nextIdx = pickVibeNextIndex(
+        queue,
+        queueIndex,
+        playedIdsRef.current,
+        skippedIdsRef.current,
+        vibeProfile,
+        likedSet
+      );
+      setIsVibeMatched((vibeProfile.interactions || 0) > 0);
+      setQueueIndex(nextIdx);
+    } else if (queueIndex + 1 >= queue.length) {
+      const pool = mixAllMode ? ALL_MIX_TRACKS : activePlaylist?.tracks || [];
+      const nextList = shuffleOn ? shuffleTracks(pool) : pool.slice();
+      setIsVibeMatched(false);
       setQueue(nextList);
       setQueueIndex(0);
     } else {
+      setIsVibeMatched(false);
       setQueueIndex((prev) => prev + 1);
     }
     pendingPlayRef.current = true;
-  }, [activePlaylist, fadeOutCurrentAudio, queue.length, queueIndex, shuffleOn]);
+  }, [activePlaylist, currentTime, duration, fadeOutCurrentAudio, likedSet, mixAllMode, queue, queueIndex, recordVibeSignal, shuffleOn, vibeProfile]);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
@@ -446,23 +813,40 @@ export default function App() {
   }, [activePlaylist, currentTime, currentYouTubeId, fadeOutCurrentAudio, queue.length]);
 
   const handleToggleShuffle = useCallback(() => {
-    if (!activePlaylist) return;
-    setShuffleOn((prev) => {
-      const next = !prev;
-      const cur = queue[queueIndex];
-      if (next) {
-        const rest = shuffleTracks(activePlaylist.tracks.filter((t) => !cur || t.id !== cur.id));
+    const cur = queue[queueIndex];
+    setMixAllMode((prevMix) => {
+      const nextMix = !prevMix;
+      if (nextMix) {
+        setShuffleOn(true);
+        const rest = shuffleTracks(ALL_MIX_TRACKS.filter((t) => !cur || t.id !== cur.id));
         setQueue(cur ? [cur, ...rest] : rest);
         setQueueIndex(0);
+        setStatus({ message: "All-Playlist Random Mix On", isError: false, externalUrl: "" });
+        window.setTimeout(() => setStatus({ message: "", isError: false, externalUrl: "" }), 1800);
       } else {
-        const ordered = activePlaylist.tracks.slice();
+        setShuffleOn(false);
+        const pool = activePlaylist ? activePlaylist.tracks : ALL_MIX_TRACKS;
+        const ordered = pool.slice();
         const idx = cur ? ordered.findIndex((t) => t.id === cur.id) : 0;
         setQueue(ordered);
         setQueueIndex(idx >= 0 ? idx : 0);
       }
-      return next;
+      return nextMix;
     });
   }, [activePlaylist, queue, queueIndex]);
+
+  const handleSelectMixAll = useCallback(() => {
+    setMixAllMode(true);
+    setShuffleOn(true);
+    setPosterFallback(false);
+    const mixed = shuffleTracks(ALL_MIX_TRACKS);
+    setQueue(mixed);
+    setQueueIndex(0);
+    setCurrentTime(0);
+    setDuration(0);
+    setIsVibeMatched((vibeProfile.interactions || 0) > 0);
+    pendingPlayRef.current = true;
+  }, [vibeProfile.interactions]);
 
   const playItunesAudio = useCallback(async (track, autoPlay = true) => {
     if (!track || !audioRef.current) return false;
@@ -479,21 +863,26 @@ export default function App() {
 
       // Artwork handled by random text-free poster system
 
-      if (!audioCtxRef.current) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          const src = ctx.createMediaElementSource(audioRef.current);
-          src.connect(analyser);
-          analyser.connect(ctx.destination);
-          audioCtxRef.current = ctx;
-          analyserRef.current = analyser;
+      // Attach Web Audio AnalyserNode safely (skip on mobile/iOS if CORS/autoplay restricts)
+      if (!audioCtxRef.current && !isMobileDevice) {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            const src = ctx.createMediaElementSource(audioRef.current);
+            src.connect(analyser);
+            analyser.connect(ctx.destination);
+            audioCtxRef.current = ctx;
+            analyserRef.current = analyser;
+          }
+        } catch {
+          // Graceful fallback: play directly via HTML5 audio
         }
       }
       if (audioCtxRef.current?.state === "suspended") {
-        await audioCtxRef.current.resume();
+        await audioCtxRef.current.resume().catch(() => { });
       }
 
       audioRef.current.src = previewUrl;
@@ -606,7 +995,7 @@ export default function App() {
             } else if (e.data === window.YT.PlayerState.ENDED) {
               setIsPlaying(false);
               stopYtPolling();
-              if (handleNextRef.current) handleNextRef.current();
+              if (handleNextRef.current) handleNextRef.current(true);
             }
           },
           onError: async (e) => {
@@ -753,10 +1142,11 @@ export default function App() {
   };
 
   const handleSelectPlaylist = (pl) => {
-    setIsDrawerOpen(false);
+    setMixAllMode(false);
     setActivePlaylist(pl);
     setPosterFallback(false);
-    setQueue(shuffleTracks(pl.tracks));
+    setIsVibeMatched(false);
+    setQueue(shuffleOn ? shuffleTracks(pl.tracks) : pl.tracks.slice());
     setQueueIndex(0);
     setCurrentTime(0);
     setDuration(0);
@@ -791,7 +1181,102 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isDrawerOpen, togglePlayPause, handleNext, handlePrevious]);
 
+  const handleSwipePointerDown = useCallback((e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest("button, input, a, #playlist-strip, .player-dock-wrap, .top-bar")) {
+      return;
+    }
+    swipeStartRef.current = {
+      active: true,
+      x: e.clientX,
+      y: e.clientY,
+      locked: false
+    };
+  }, []);
+
+  const handleSwipePointerMove = useCallback((e) => {
+    const st = swipeStartRef.current;
+    if (!st.active) return;
+    const dx = e.clientX - st.x;
+    const dy = e.clientY - st.y;
+    if (!st.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+        st.active = false;
+        return;
+      }
+      st.locked = true;
+    }
+    setSwipeState({ active: true, dx, phase: "dragging" });
+  }, []);
+
+  const handleSwipePointerEnd = useCallback(
+    (e) => {
+      const st = swipeStartRef.current;
+      if (!st.active) return;
+      st.active = false;
+      const dx = e.clientX - st.x;
+      if (!st.locked || Math.abs(dx) < 75) {
+        setSwipeState({ active: false, dx: 0, phase: "idle" });
+        return;
+      }
+      const dir = dx < 0 ? "out-left" : "out-right";
+      setSwipeState({ active: false, dx: dir === "out-left" ? -420 : 420, phase: dir });
+      window.setTimeout(() => {
+        if (dir === "out-left") {
+          if (handleNextRef.current) handleNextRef.current(false);
+        } else {
+          handlePrevious();
+        }
+        setSwipeState({ active: false, dx: 0, phase: "in" });
+        window.setTimeout(() => {
+          setSwipeState({ active: false, dx: 0, phase: "idle" });
+        }, 260);
+      }, 180);
+    },
+    [handlePrevious]
+  );
+
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  const swipeTransformStyle = useMemo(() => {
+    if (swipeState.phase === "dragging") {
+      const rot = Math.max(-14, Math.min(14, swipeState.dx * 0.038));
+      const dropY = Math.min(24, Math.abs(swipeState.dx) * 0.05);
+      const op = Math.max(0.42, 1 - Math.abs(swipeState.dx) / 520);
+      return {
+        transform: `translate3d(${swipeState.dx}px, ${dropY}px, 0) rotate(${rot}deg)`,
+        opacity: op,
+        transition: "none"
+      };
+    }
+    if (swipeState.phase === "out-left") {
+      return {
+        transform: "translate3d(-105vw, 24px, 0) rotate(-14deg)",
+        opacity: 0,
+        transition: "transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease"
+      };
+    }
+    if (swipeState.phase === "out-right") {
+      return {
+        transform: "translate3d(105vw, 24px, 0) rotate(14deg)",
+        opacity: 0,
+        transition: "transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease"
+      };
+    }
+    if (swipeState.phase === "in") {
+      return {
+        transform: "translate3d(0, 0, 0) scale(1)",
+        opacity: 1,
+        transition: "transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease"
+      };
+    }
+    return {
+      transform: "translate3d(0, 0, 0) rotate(0deg)",
+      opacity: 1,
+      transition: "transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease"
+    };
+  }, [swipeState]);
 
   return (
     <>
@@ -823,304 +1308,370 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Full-screen clear poster with water, burn, and 3D fold effects */}
-      <div className="poster-stage" aria-hidden="true">
-        <img
-          ref={posterRef}
-          className={`poster-image ${isPosterSwitching ? "is-switching" : ""}`}
-          style={{ filter: "url(#water-ripple)" }}
-          src={activePoster}
-          crossOrigin="anonymous"
-          alt=""
-          width="1600"
-          height="900"
-          fetchpriority="high"
-          onLoad={(e) => {
-            const extracted = extractPaletteFromImage(
-              e.currentTarget,
-              activePlaylist?.accentHex || "#e5a93c"
-            );
-            setPalette(extracted);
-          }}
-          onError={() => setPosterFallback(true)}
-        />
-        <div ref={burnRef} className="film-burn-layer" />
-      </div>
-
-      {/* Audio-reactive visualizer + water/burn/fold poster effects */}
-      <Visualizer
-        isPlaying={isPlaying}
-        primaryColor={palette.primary}
-        secondaryColor={palette.secondary}
-        analyserRef={analyserRef}
-        posterRef={posterRef}
-        burnRef={burnRef}
-        rippleMapRef={rippleMapRef}
-        rippleTurbRef={rippleTurbRef}
-        bpm={currentTrack?.bpm || 118}
-        energy={currentTrack?.energy ?? 0.82}
-        currentTime={currentTime}
-      />
-
-      {/* Minimal top bar */}
-      <header className="top-bar">
-        <div className="brand">
-          <span className="brand-mark" style={{ borderColor: palette.primary }} aria-hidden="true" />
-          <span className="brand-name">REEL</span>
+      {/* Full-screen clear poster with water, burn, 3D fold, and card-swipe */}
+      <div
+        className={`poster-stage swipe-card-layer ${swipeState.phase === "dragging" ? "is-dragging" : ""}`}
+        style={swipeTransformStyle}
+        aria-hidden="true"
+      >
+          <img
+            ref={posterRef}
+            className={`poster-image ${isPosterSwitching ? "is-switching" : ""}`}
+            style={isMobileDevice ? undefined : { filter: "url(#water-ripple)" }}
+            src={activePoster}
+            crossOrigin="anonymous"
+            alt=""
+            width="1600"
+            height="900"
+            fetchpriority="high"
+            onLoad={(e) => {
+              const extracted = extractPaletteFromImage(
+                e.currentTarget,
+                activePlaylist?.accentHex || "#e5a93c"
+              );
+              setPalette(extracted);
+            }}
+            onError={() => setPosterFallback(true)}
+          />
+          <div ref={burnRef} className="film-burn-layer" />
+          <div
+            ref={vibeBorderRef}
+            className={`haryanvi-vibe-border ${isHaryanvi ? "is-active" : ""}`}
+            style={{ "--border-accent": palette.primary }}
+          />
         </div>
 
-        <nav aria-label="Playlist selector">
-          <button
-            type="button"
-            className="minimal-trigger"
-            aria-expanded={isDrawerOpen}
-            aria-controls="playlist-drawer"
-            onClick={() => setIsDrawerOpen((open) => !open)}
-          >
-            <span>{activePlaylist ? activePlaylist.name : "Playlists"}</span>
-            <svg className="icon chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-              <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </nav>
-      </header>
+        {/* Audio-reactive visualizer + water/burn/fold poster effects */}
+        <Visualizer
+          isPlaying={isPlaying}
+          primaryColor={palette.primary}
+          secondaryColor={palette.secondary}
+          analyserRef={analyserRef}
+          posterRef={posterRef}
+          burnRef={burnRef}
+          rippleMapRef={rippleMapRef}
+          rippleTurbRef={rippleTurbRef}
+          playlistStripRef={playlistStripRef}
+          borderRef={vibeBorderRef}
+          isHaryanvi={isHaryanvi}
+          bpm={currentTrack?.bpm || 118}
+          energy={currentTrack?.energy ?? 0.82}
+          currentTime={currentTime}
+        />
 
-      {/* Main full-screen poster focal stage */}
-      <main id="now-playing" className="poster-content">
-        <section className="poster-billing" aria-live="polite">
-          <p className="billing-kicker" style={{ color: palette.primary }}>
-            {activePlaylist ? activePlaylist.name : "Playlist"}
-          </p>
-          <h1
-            className="poster-title"
-            style={{
-              color: palette.titleColor,
-              textShadow: `0 8px 36px rgba(0, 0, 0, 0.85), 0 0 42px ${palette.primary}44`
-            }}
-          >
-            {currentTrack ? currentTrack.title : "No Track Selected"}
-          </h1>
+        {/* Minimal top bar + Animated Swipeable Playlist Icons Strip */}
+        <header className="top-bar">
+          <div className="brand">
+            <span className="brand-mark" style={{ borderColor: palette.primary }} aria-hidden="true" />
+            <span className="brand-name">REEL</span>
+          </div>
 
-          {status.message ? (
-            <div className={`status-banner ${status.isError ? "is-error" : ""}`} role="status">
-              <span>{status.message}</span>
-              {status.externalUrl ? (
-                <a
-                  className="status-link"
-                  href={status.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+          <nav aria-label="Playlist selector">
+            <button
+              type="button"
+              className="minimal-trigger"
+              aria-expanded={isDrawerOpen}
+              aria-controls="playlist-strip"
+              onClick={() => setIsDrawerOpen((open) => !open)}
+            >
+              <span>{mixAllMode ? "All Mix" : activePlaylist ? activePlaylist.name : "Playlists"}</span>
+              <svg className="icon chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </nav>
+        </header>
+
+        <section
+          id="playlist-strip"
+          className={`top-playlist-strip ${isDrawerOpen ? "is-open" : "is-closed"}`}
+          aria-label="Swipeable playlists"
+        >
+          <div ref={playlistStripRef} className="playlist-scroll-track">
+            <button
+              type="button"
+              className={`playlist-icon-tile ${mixAllMode ? "is-active" : ""}`}
+              onClick={handleSelectMixAll}
+              style={mixAllMode ? { "--tile-accent": palette.primary } : undefined}
+            >
+              <div className="playlist-icon-thumb mix-thumb">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+                </svg>
+                <span className="tile-sheen" aria-hidden="true" />
+              </div>
+              <span className="playlist-icon-label">All Mix</span>
+            </button>
+
+            {PLAYLISTS.map((pl) => {
+              const active = !mixAllMode && activePlaylist && activePlaylist.id === pl.id;
+              const thumbSrc = playlistPosters[pl.id] || pl.poster;
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  className={`playlist-icon-tile ${active ? "is-active" : ""}`}
+                  onClick={() => handleSelectPlaylist(pl)}
+                  style={active ? { "--tile-accent": palette.primary } : undefined}
                 >
-                  Open on YouTube
-                </a>
-              ) : null}
-            </div>
-          ) : null}
+                  <div className="playlist-icon-thumb">
+                    <img src={thumbSrc} alt="" width="60" height="60" loading="lazy" />
+                    <span className="tile-sheen" aria-hidden="true" />
+                    <span className="tile-count-dot">{pl.tracks.length}</span>
+                  </div>
+                  <span className="playlist-icon-label">{pl.name}</span>
+                </button>
+              );
+            })}
+          </div>
         </section>
 
-        {isDrawerOpen ? (
-          <aside id="playlist-drawer" className="playlist-drawer glass-surface" aria-label="Choose a playlist">
-            <div className="drawer-header">
-              <h2 className="drawer-title">Playlists</h2>
-              <button
-                type="button"
-                className="drawer-close-btn"
-                aria-label="Close playlist menu"
-                onClick={() => setIsDrawerOpen(false)}
-              >
-                <svg className="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
-                </svg>
-              </button>
-            </div>
-
-            <div className="playlist-grid" role="list">
-              {PLAYLISTS.map((pl) => {
-                const active = activePlaylist && activePlaylist.id === pl.id;
-                const thumbSrc = playlistPosters[pl.id] || pl.poster;
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    role="listitem"
-                    className={`playlist-option ${active ? "is-active" : ""}`}
-                    onClick={() => handleSelectPlaylist(pl)}
-                  >
-                    <div className="playlist-option-left">
-                      <img
-                        className="playlist-thumb"
-                        src={thumbSrc}
-                        alt=""
-                        width="38"
-                        height="38"
-                        loading="lazy"
-                      />
-                      <span className="playlist-option-name">{pl.name}</span>
-                    </div>
-                    <span className="playlist-option-count">{pl.tracks.length}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
-        ) : null}
-      </main>
-
-      {/* Cardless, compact bottom Now Playing bar */}
-      <footer className="player-dock-wrap">
-        <section className="now-playing-bar" aria-label="Now Playing controls">
-          <div className="timeline-row">
-            <span className="time-code">{formatTime(currentTime)}</span>
-            <div className="scrubber-wrap">
-              <label htmlFor="seek-slider" className="sr-only">
-                Song progress
-              </label>
-              <input
-                id="seek-slider"
-                className="seek-slider"
-                type="range"
-                min="0"
-                max={duration > 0 ? duration : 1}
-                value={currentTime}
-                step="0.1"
-                disabled={!currentTrack}
-                onChange={handleSeek}
-                style={{
-                  background: `linear-gradient(90deg, ${palette.primary} ${progressPct}%, rgba(0, 0, 0, 0.58) ${progressPct}%)`
-                }}
-                aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
-              />
-            </div>
-            <span className="time-code">{formatTime(duration)}</span>
-          </div>
-
-          <div className="transport-buttons">
-            <button
-              type="button"
-              className={`minimal-icon-btn ${shuffleOn ? "is-shuffle-active" : ""}`}
-              style={shuffleOn ? { color: palette.primary } : undefined}
-              disabled={!currentTrack}
-              aria-pressed={shuffleOn}
-              aria-label={shuffleOn ? "Random playback on" : "Random playback off"}
-              title={shuffleOn ? "Random On" : "Random Off"}
-              onClick={handleToggleShuffle}
+        {/* Main full-screen poster focal stage (swipe left/right on PC & mobile) */}
+        <main
+          id="now-playing"
+          className="poster-content swipe-card-surface"
+              onPointerDown={handleSwipePointerDown}
+              onPointerMove={handleSwipePointerMove}
+              onPointerUp={handleSwipePointerEnd}
+              onPointerCancel={handleSwipePointerEnd}
             >
-              <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              className="minimal-icon-btn"
-              disabled={!currentTrack}
-              aria-label="Previous song"
-              title="Previous song (Left Arrow)"
-              onClick={handlePrevious}
-            >
-              <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M19 18l-9-6 9-6v12z" fill="currentColor" stroke="none" />
-                <path d="M5 6v12" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              className={`play-btn ${isPlaying ? "is-playing" : ""}`}
-              style={isPlaying ? { color: palette.primary } : undefined}
-              disabled={!currentTrack}
-              aria-label={isPlaying ? "Pause" : "Play"}
-              title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-              onClick={togglePlayPause}
-            >
-              {isPlaying ? (
-                <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
-                  <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
-                  <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
-                </svg>
-              ) : (
-                <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
-                  <path d="M7.5 4.8a1 1 0 011.54-.84l11.2 7.2a1 1 0 010 1.68l-11.2 7.2A1 1 0 017.5 19.2V4.8z" />
-                </svg>
+              {swipeState.phase === "dragging" && Math.abs(swipeState.dx) > 36 && (
+                <div
+                  className={`swipe-hint-pill ${swipeState.dx < 0 ? "is-left" : "is-right"}`}
+                  style={{ opacity: Math.min(1, (Math.abs(swipeState.dx) - 36) / 60) }}
+                >
+                  {swipeState.dx < 0 ? "Next Song →" : "← Previous Song"}
+                </div>
               )}
-            </button>
+              <section className="poster-billing" style={swipeTransformStyle} aria-live="polite">
+                <div className="billing-meta-row">
+                  <p className="billing-kicker" style={{ color: palette.primary }}>
+                    {mixAllMode
+                      ? `ALL MIX · ${currentTrack?.sourcePlaylistName || "Random"}`
+                      : activePlaylist
+                        ? activePlaylist.name
+                        : "Playlist"}
+                  </p>
+                  {isVibeMatched && (
+                    <span className="vibe-badge" style={{ borderColor: `${palette.primary}66`, color: palette.primary }}>
+                      ✦ Vibe Match
+                    </span>
+                  )}
+                  {Array.isArray(currentTrack?.vibes) &&
+                    currentTrack.vibes.slice(0, 3).map((tag) => (
+                      <span key={tag} className="vibe-tag-pill">
+                        #{tag}
+                      </span>
+                    ))}
+                </div>
+                <h1
+                  className="poster-title"
+                  style={{
+                    color: palette.titleColor,
+                    textShadow: `0 8px 36px rgba(0, 0, 0, 0.85), 0 0 42px ${palette.primary}44`
+                  }}
+                >
+                  {currentTrack ? currentTrack.title : "No Track Selected"}
+                </h1>
 
-            <button
-              type="button"
-              className="minimal-icon-btn"
-              disabled={!currentTrack}
-              aria-label="Forward to next song"
-              title="Next song (Right Arrow)"
-              onClick={handleNext}
-            >
-              <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M5 18l9-6-9-6v12z" fill="currentColor" stroke="none" />
-                <path d="M19 6v12" />
-              </svg>
-            </button>
+                {status.message ? (
+                  <div className={`status-banner ${status.isError ? "is-error" : ""}`} role="status">
+                    <span>{status.message}</span>
+                    {status.externalUrl ? (
+                      <a
+                        className="status-link"
+                        href={status.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Open on YouTube
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            </main>
 
-            <div className="volume-inline">
-              <span className="volume-tooltip" aria-hidden="true">
-                {isMuted || volume === 0 ? "Muted" : `${Math.round(volume * 100)}%`}
-              </span>
-              <button
-                type="button"
-                className="minimal-icon-btn"
-                aria-label={isMuted ? "Unmute audio" : "Mute audio"}
-                aria-pressed={isMuted}
-                title={isMuted ? "Unmute" : "Mute"}
-                onClick={toggleMute}
-              >
-                {isMuted || volume === 0 ? (
-                  <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                    <path d="M22 9l-6 6M16 9l6 6" />
-                  </svg>
-                ) : (
-                  <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                    <path d="M15.5 8.5a5 5 0 010 7" />
-                  </svg>
-                )}
-              </button>
-              <label htmlFor="volume-slider" className="sr-only">
-                Volume
-              </label>
-              <input
-                id="volume-slider"
-                className="volume-slider"
-                type="range"
-                min="0"
-                max="1"
-                step="0.02"
-                value={isMuted ? 0 : volume}
-                onChange={handleVolumeChange}
-                style={{
-                  background: `linear-gradient(90deg, ${palette.primary} ${(isMuted ? 0 : volume) * 100}%, rgba(0, 0, 0, 0.58) ${(isMuted ? 0 : volume) * 100}%)`
-                }}
-              />
-            </div>
-          </div>
-        </section>
-      </footer>
+            {/* Cardless, compact bottom Now Playing bar */}
+            <footer className="player-dock-wrap">
+              <section className="now-playing-bar" aria-label="Now Playing controls">
+                <div className="timeline-row">
+                  <span className="time-code">{formatTime(currentTime)}</span>
+                  <div className="scrubber-wrap">
+                    <label htmlFor="seek-slider" className="sr-only">
+                      Song progress
+                    </label>
+                    <input
+                      id="seek-slider"
+                      className="seek-slider"
+                      type="range"
+                      min="0"
+                      max={duration > 0 ? duration : 1}
+                      value={currentTime}
+                      step="0.1"
+                      disabled={!currentTrack}
+                      onChange={handleSeek}
+                      style={{
+                        background: `linear-gradient(90deg, ${palette.primary} ${progressPct}%, rgba(0, 0, 0, 0.58) ${progressPct}%)`
+                      }}
+                      aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+                    />
+                  </div>
+                  <span className="time-code">{formatTime(duration)}</span>
+                </div>
 
-      <div ref={ytHostRef} className="yt-player-host" aria-hidden="true" />
-      <audio
-        ref={audioRef}
-        crossOrigin="anonymous"
-        onTimeUpdate={(e) => {
-          setCurrentTime(e.currentTarget.currentTime || 0);
-          if (Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration);
-        }}
-        onEnded={() => {
-          setIsPlaying(false);
-          handleNext();
-        }}
-        onError={() => {
-          setIsPlaying(false);
-          setStatus({ message: "Could not play audio file.", isError: true, externalUrl: "" });
-        }}
-      />
-    </>
-  );
+                <div className="transport-buttons">
+                  <button
+                    type="button"
+                    className={`minimal-icon-btn ${mixAllMode ? "is-shuffle-active" : ""}`}
+                    style={mixAllMode ? { color: palette.primary } : undefined}
+                    disabled={!currentTrack}
+                    aria-pressed={mixAllMode}
+                    aria-label={mixAllMode ? "All-playlist random mix on" : "All-playlist random mix off"}
+                    title={mixAllMode ? "All-Playlist Mix On" : "Mix All Playlists"}
+                    onClick={handleToggleShuffle}
+                  >
+                    <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="minimal-icon-btn"
+                    disabled={!currentTrack}
+                    aria-label="Previous song"
+                    title="Previous song (Left Arrow)"
+                    onClick={handlePrevious}
+                  >
+                    <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M19 18l-9-6 9-6v12z" fill="currentColor" stroke="none" />
+                      <path d="M5 6v12" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`play-btn ${isPlaying ? "is-playing" : ""}`}
+                    style={isPlaying ? { color: palette.primary } : undefined}
+                    disabled={!currentTrack}
+                    aria-label={isPlaying ? "Pause" : "Play"}
+                    title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+                    onClick={togglePlayPause}
+                  >
+                    {isPlaying ? (
+                      <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                        <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
+                        <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
+                      </svg>
+                    ) : (
+                      <svg className="icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                        <path d="M7.5 4.8a1 1 0 011.54-.84l11.2 7.2a1 1 0 010 1.68l-11.2 7.2A1 1 0 017.5 19.2V4.8z" />
+                      </svg>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="minimal-icon-btn"
+                    disabled={!currentTrack}
+                    aria-label="Forward to next song"
+                    title="Next song (Right Arrow)"
+                    onClick={() => handleNext(false)}
+                  >
+                    <svg className="icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 18l9-6-9-6v12z" fill="currentColor" stroke="none" />
+                      <path d="M19 6v12" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`minimal-icon-btn heart-btn ${currentTrack && likedSet.has(currentTrack.id) ? "is-liked" : ""}`}
+                    disabled={!currentTrack}
+                    aria-pressed={Boolean(currentTrack && likedSet.has(currentTrack.id))}
+                    aria-label="Like this song vibe"
+                    title="Heart this vibe"
+                    onClick={handleToggleLike}
+                  >
+                    <svg
+                      className="icon"
+                      viewBox="0 0 24 24"
+                      width="20"
+                      height="20"
+                      fill={currentTrack && likedSet.has(currentTrack.id) ? "#ff4d6d" : "none"}
+                      stroke={currentTrack && likedSet.has(currentTrack.id) ? "#ff4d6d" : "currentColor"}
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z" />
+                    </svg>
+                  </button>
+
+                  <div className="volume-inline">
+                    <span className="volume-tooltip" aria-hidden="true">
+                      {isMuted || volume === 0 ? "Muted" : `${Math.round(volume * 100)}%`}
+                    </span>
+                    <button
+                      type="button"
+                      className="minimal-icon-btn"
+                      aria-label={isMuted ? "Unmute audio" : "Mute audio"}
+                      aria-pressed={isMuted}
+                      title={isMuted ? "Unmute" : "Mute"}
+                      onClick={toggleMute}
+                    >
+                      {isMuted || volume === 0 ? (
+                        <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                          <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
+                          <path d="M22 9l-6 6M16 9l6 6" />
+                        </svg>
+                      ) : (
+                        <svg className="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                          <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
+                          <path d="M15.5 8.5a5 5 0 010 7" />
+                        </svg>
+                      )}
+                    </button>
+                    <label htmlFor="volume-slider" className="sr-only">
+                      Volume
+                    </label>
+                    <input
+                      id="volume-slider"
+                      className="volume-slider"
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.02"
+                      value={isMuted ? 0 : volume}
+                      onChange={handleVolumeChange}
+                      style={{
+                        background: `linear-gradient(90deg, ${palette.primary} ${(isMuted ? 0 : volume) * 100}%, rgba(0, 0, 0, 0.58) ${(isMuted ? 0 : volume) * 100}%)`
+                      }}
+                    />
+                  </div>
+                </div>
+              </section>
+            </footer>
+
+            <div ref={ytHostRef} className="yt-player-host" aria-hidden="true" />
+            <audio
+              ref={audioRef}
+              crossOrigin="anonymous"
+              onTimeUpdate={(e) => {
+                setCurrentTime(e.currentTarget.currentTime || 0);
+                if (Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration);
+              }}
+              onEnded={() => {
+                setIsPlaying(false);
+                handleNext(true);
+              }}
+              onError={() => {
+                setIsPlaying(false);
+                setStatus({ message: "Could not play audio file.", isError: true, externalUrl: "" });
+              }}
+            />
+          </>
+          );
 }
