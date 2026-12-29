@@ -114,7 +114,6 @@ function rgbToHex(r, g, b) {
 
 function buildPosterQueryForTrack(track, playlistId = "", salt = 0) {
   const title = (track?.title || "").toLowerCase();
-  const artist = (track?.artist || "").toLowerCase();
   const vibes = Array.isArray(track?.vibes) ? track.vibes : [];
   const isHaryanvi =
     playlistId === "haryanvi-pump-up" ||
@@ -122,71 +121,78 @@ function buildPosterQueryForTrack(track, playlistId = "", salt = 0) {
     vibes.includes("haryanvi");
 
   if (isHaryanvi) {
-    if (/black ride|maruti|80 lakh|full set/.test(title)) {
-      const carQueries = [
-        "black suv car night road",
-        "mahindra thar suv india",
-        "black luxury car headlights night",
-        "suv offroad dust india"
+    if (/black ride|maruti|80 lakh|full set|financer|old money/.test(title)) {
+      const indianCarPool = [
+        "mahindra thar india",
+        "mahindra scorpio suv india",
+        "toyota fortuner india",
+        "black suv car india road",
+        "royal enfield bullet india"
       ];
-      return carQueries[salt % carQueries.length];
+      return indianCarPool[salt % indianCarPool.length];
     }
-    if (/mexico/.test(title)) return "desert highway muscle car sunset";
-    if (/wake up|burst mode|tough/.test(title)) {
-      return salt % 2 === 0 ? "sports car smoke drift night" : "dark gym barbell dramatic light";
+    if (/wake up|burst mode|tough|bhid mat|no favours|boom shaka/.test(title)) {
+      const indianGymBodyPool = [
+        "indian bodybuilder gym workout",
+        "indian wrestler akhada kushti",
+        "gym barbell workout dark india",
+        "fitness muscular workout weights"
+      ];
+      return indianGymBodyPool[salt % indianGymBodyPool.length];
     }
-    const haryanviPool = [
+    const jaatDesiPool = [
       "mahindra thar suv india",
-      "black suv car night highway",
-      "indian royal fort night lights",
-      "royal enfield motorcycle highway india",
-      "luxury black car street night",
-      "offroad jeep dust sunset india",
-      "indian palace architecture dramatic"
+      "mahindra scorpio black india",
+      "royal enfield motorcycle india",
+      "tractor haryana punjab farm sunset",
+      "indian bodybuilder fitness gym",
+      "indian wrestler akhada",
+      "black suv highway india night",
+      "rajasthani fort sunset india"
     ];
-    return haryanviPool[salt % haryanviPool.length];
+    return jaatDesiPool[salt % jaatDesiPool.length];
   }
 
   if (vibes.includes("soulful") || vibes.includes("chill") || /challa|tainu|lover|softly|ishq|mitti/.test(title)) {
     const soulPool = [
-      "rainy night neon street reflection",
-      "golden hour ocean waves sunset",
-      "misty mountains sunrise india",
-      "moonlit calm lake night"
+      "indian monsoon rain night street",
+      "udaipur lake palace sunset india",
+      "himachal misty mountains india",
+      "varanasi ghat evening lights india"
     ];
     return soulPool[salt % soulPool.length];
   }
 
   if (vibes.includes("wedding") || vibes.includes("dance") || /wedding|baraat|maahi|chudiyan|saj dhaj|thumakda/.test(title)) {
     const wedPool = [
-      "indian wedding lights decoration night",
-      "diwali fireworks night celebration",
-      "indian palace lights evening"
+      "indian wedding lights baraat",
+      "diwali fireworks night india",
+      "jaipur palace lights night india"
     ];
     return wedPool[salt % wedPool.length];
   }
 
   if (vibes.includes("swag") || vibes.includes("hiphop") || /tashan|dhoom|pathaan|swag|goat|aujla|badshah/.test(title)) {
     const swagPool = [
-      "sports car neon city night",
-      "supercar headlights dark road",
-      "mumbai skyline night lights",
-      "night highway city lights blur"
+      "mahindra thar black india",
+      "sports car mumbai night india",
+      "royal enfield bike night india",
+      "mumbai marine drive night lights"
     ];
     return swagPool[salt % swagPool.length];
   }
 
   if (vibes.includes("bhangra") || vibes.includes("josh") || vibes.includes("old-school")) {
     const joshPool = [
-      "concert stage laser lights crowd",
-      "bonfire sparks night glow",
-      "punjab golden fields sunset india",
-      "festival crowd lights night"
+      "punjab golden wheat field sunset india",
+      "bhangra dance festival india",
+      "tractor punjab village sunset",
+      "bonfire night celebration india"
     ];
     return joshPool[salt % joshPool.length];
   }
 
-  return `${track?.title || "music"} ${artist || "concert"} night lights`.trim();
+  return "mahindra thar india highway sunset";
 }
 
 function pickRandomPosterForTrack(track, sessionSalt, playlistId = "", prevPoster = "") {
@@ -320,6 +326,7 @@ export default function App() {
   const [volume, setVolume] = useState(0.8);
   const [isMuted, setIsMuted] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(true);
+  const [skipIntro, setSkipIntro] = useState(() => loadJsonStorage("sord_skip_intro_v1", false));
   const [isDrawerOpen, setIsDrawerOpen] = useState(true);
   const [isVibeMatched, setIsVibeMatched] = useState(false);
   const [likedIds, setLikedIds] = useState(() => loadJsonStorage("sord_liked_tracks_v1", []));
@@ -378,6 +385,9 @@ export default function App() {
   const vibeRecordedTrackRef = useRef("");
   const listenSecondsRef = useRef(0);
   const swipeStartRef = useRef({ active: false, x: 0, y: 0, locked: false });
+  const skipIntroRef = useRef(skipIntro);
+  skipIntroRef.current = skipIntro;
+  const posterResolvedRef = useRef(new Set());
 
   const isMobileDevice = useMemo(
     () =>
@@ -538,14 +548,26 @@ export default function App() {
     };
   }, [currentTrack, staticYouTubeId]);
 
-  // Assign a unique, high-quality text-free poster matched to song name & vibe (via Openverse + preload next 2)
+  // Fast poster resolver & aggressive lookahead preloading (next 3 tracks cached before switch)
   useEffect(() => {
     if (!currentTrack) return undefined;
     setPosterFallback(false);
     let cancelled = false;
 
+    const preloadAndStore = (tr, url) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        if (!cancelled) {
+          setTrackPosters((prev) => (prev[tr.id] === url ? prev : { ...prev, [tr.id]: url }));
+        }
+      };
+      img.src = url;
+    };
+
     const resolveTrackPoster = async (tr, idxOffset) => {
-      if (!tr || tr.posterUrl) return;
+      if (!tr || tr.posterUrl || posterResolvedRef.current.has(tr.id)) return;
+      posterResolvedRef.current.add(tr.id);
       const salt = Math.floor(Math.random() * 100) + idxOffset;
       const query = buildPosterQueryForTrack(tr, activePlaylist?.id || "", salt);
       try {
@@ -561,18 +583,14 @@ export default function App() {
             (r.width || 1000) >= (r.height || 700)
         );
         if (!valid.length || cancelled) return;
-        const chosen = valid[Math.floor(Math.random() * Math.min(6, valid.length))];
-        if (!chosen?.url || cancelled) return;
-        const img = new Image();
-        img.crossOrigin = "anonymous";
-        img.onload = () => {
-          if (!cancelled) {
-            setTrackPosters((prev) => ({ ...prev, [tr.id]: chosen.url }));
-          }
-        };
-        img.src = chosen.url;
+        const fastPool = valid.filter((r) => !/upload\.wikimedia\.org/i.test(r.url));
+        const pool = fastPool.length ? fastPool : valid;
+        const chosen = pool[Math.floor(Math.random() * Math.min(5, pool.length))];
+        if (chosen?.url && !cancelled) {
+          preloadAndStore(tr, chosen.url);
+        }
       } catch {
-        // Fallback already set via pickRandomPosterForTrack
+        // Fallback already set
       }
     };
 
@@ -582,9 +600,12 @@ export default function App() {
         nextMap[currentTrack.id] = pickRandomPosterForTrack(currentTrack, sessionSalt, activePlaylist?.id || "");
         resolveTrackPoster(currentTrack, 0);
       }
-      const next1 = queue[(queueIndex + 1) % Math.max(1, queue.length)];
-      const next2 = queue[(queueIndex + 2) % Math.max(1, queue.length)];
-      [next1, next2].forEach((tr, i) => {
+      const lookahead = [
+        queue[(queueIndex + 1) % Math.max(1, queue.length)],
+        queue[(queueIndex + 2) % Math.max(1, queue.length)],
+        queue[(queueIndex + 3) % Math.max(1, queue.length)]
+      ];
+      lookahead.forEach((tr, i) => {
         if (tr && !nextMap[tr.id]) {
           const url = pickRandomPosterForTrack(tr, sessionSalt, activePlaylist?.id || "");
           nextMap[tr.id] = url;
@@ -755,10 +776,9 @@ export default function App() {
       }
     }
 
+    // Immediate seamless mix transition (no silence gap before switching)
     isTransitioningRef.current = true;
-    await fadeOutCurrentAudio();
-
-    setCurrentTime(0);
+    setCurrentTime(skipIntroRef.current ? 10 : 0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
 
@@ -785,32 +805,32 @@ export default function App() {
       setQueueIndex((prev) => prev + 1);
     }
     pendingPlayRef.current = true;
-  }, [activePlaylist, currentTime, duration, fadeOutCurrentAudio, likedSet, mixAllMode, queue, queueIndex, recordVibeSignal, shuffleOn, vibeProfile]);
+  }, [activePlaylist, currentTime, duration, likedSet, mixAllMode, queue, queueIndex, recordVibeSignal, shuffleOn, vibeProfile]);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
   }, [handleNext]);
 
   const handlePrevious = useCallback(async () => {
-    if (!activePlaylist || queue.length === 0) return;
-    if (currentTime > 3) {
-      setCurrentTime(0);
+    if (!activePlaylist && !mixAllMode) return;
+    if (queue.length === 0) return;
+    if (currentTime > 13) {
+      const target = skipIntroRef.current ? 10 : 0;
+      setCurrentTime(target);
       if (currentYouTubeId && ytPlayerRef.current && ytReadyRef.current) {
-        ytPlayerRef.current.seekTo(0, true);
+        ytPlayerRef.current.seekTo(target, true);
       } else if (audioRef.current) {
-        audioRef.current.currentTime = 0;
+        audioRef.current.currentTime = target;
       }
       return;
     }
     isTransitioningRef.current = true;
-    await fadeOutCurrentAudio();
-
-    setCurrentTime(0);
+    setCurrentTime(skipIntroRef.current ? 10 : 0);
     setDuration(0);
     setStatus({ message: "", isError: false, externalUrl: "" });
     setQueueIndex((prev) => (prev - 1 + queue.length) % queue.length);
     pendingPlayRef.current = true;
-  }, [activePlaylist, currentTime, currentYouTubeId, fadeOutCurrentAudio, queue.length]);
+  }, [activePlaylist, currentTime, currentYouTubeId, mixAllMode, queue.length]);
 
   const handleToggleShuffle = useCallback(() => {
     const cur = queue[queueIndex];
@@ -890,6 +910,16 @@ export default function App() {
       audioRef.current.muted = mutedRef.current;
       audioRef.current.load();
 
+      if (skipIntroRef.current) {
+        const applySkip = () => {
+          if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 14) {
+            audioRef.current.currentTime = 10;
+          }
+          audioRef.current?.removeEventListener("loadedmetadata", applySkip);
+        };
+        audioRef.current.addEventListener("loadedmetadata", applySkip);
+      }
+
       if (autoPlay) {
         await audioRef.current.play();
         fadeInAudio();
@@ -934,10 +964,11 @@ export default function App() {
     }
 
     if (ytPlayerRef.current && ytReadyRef.current) {
+      const startSec = skipIntroRef.current ? 10 : 0;
       if (pendingPlayRef.current) {
-        ytPlayerRef.current.loadVideoById(currentYouTubeId);
+        ytPlayerRef.current.loadVideoById({ videoId: currentYouTubeId, startSeconds: startSec });
       } else {
-        ytPlayerRef.current.cueVideoById(currentYouTubeId);
+        ytPlayerRef.current.cueVideoById({ videoId: currentYouTubeId, startSeconds: startSec });
       }
       return undefined;
     }
@@ -973,10 +1004,12 @@ export default function App() {
             if (Number.isFinite(dur) && dur > 0) setDuration(dur);
 
             const targetId = pendingVideoIdRef.current;
+            const startSec = skipIntroRef.current ? 10 : 0;
             if (targetId && targetId !== initialId) {
-              if (pendingPlayRef.current) e.target.loadVideoById(targetId);
-              else e.target.cueVideoById(targetId);
+              if (pendingPlayRef.current) e.target.loadVideoById({ videoId: targetId, startSeconds: startSec });
+              else e.target.cueVideoById({ videoId: targetId, startSeconds: startSec });
             } else if (pendingPlayRef.current) {
+              if (startSec > 0) e.target.seekTo(startSec, true);
               e.target.playVideo();
             }
           },
@@ -1140,6 +1173,26 @@ export default function App() {
       audioRef.current.muted = nextMuted;
     }
   };
+
+  const handleToggleSkipIntro = useCallback(() => {
+    setSkipIntro((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sord_skip_intro_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      if (next && currentTime < 10) {
+        setCurrentTime(10);
+        if (currentYouTubeId && ytPlayerRef.current && ytReadyRef.current) {
+          ytPlayerRef.current.seekTo(10, true);
+        } else if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 14) {
+          audioRef.current.currentTime = 10;
+        }
+      }
+      return next;
+    });
+  }, [currentTime, currentYouTubeId]);
 
   const handleSelectPlaylist = (pl) => {
     setMixAllMode(false);
@@ -1361,9 +1414,21 @@ export default function App() {
 
         {/* Minimal top bar + Animated Swipeable Playlist Icons Strip */}
         <header className="top-bar">
-          <div className="brand">
-            <span className="brand-mark" style={{ borderColor: palette.primary }} aria-hidden="true" />
-            <span className="brand-name">REEL</span>
+          <div className="top-left">
+            <div className="brand">
+              <span className="brand-mark" style={{ borderColor: palette.primary }} aria-hidden="true" />
+              <span className="brand-name">REEL</span>
+            </div>
+            <button
+              type="button"
+              className={`skip-intro-pill ${skipIntro ? "is-on" : ""}`}
+              style={skipIntro ? { borderColor: palette.primary, color: palette.primary } : undefined}
+              aria-pressed={skipIntro}
+              title="Skip first 10 seconds of every song"
+              onClick={handleToggleSkipIntro}
+            >
+              <span>Skip 10s</span>
+            </button>
           </div>
 
           <nav aria-label="Playlist selector">

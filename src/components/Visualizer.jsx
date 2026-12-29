@@ -77,7 +77,7 @@ export default function Visualizer({
     let posterPhase = 0;
     let wavePhase = 0;
     let lastBeatIdx = -1;
-    let smoothPosterScale = 1.1;
+    let smoothPosterScale = 1.16;
     let smoothPosterX = 0;
     let smoothPosterY = 0;
     let smoothFoldX = 0;
@@ -407,41 +407,41 @@ export default function Visualizer({
         }
       }
 
-      // 3. Fluid Motion Poster (smooth here-and-there drift + breathing zoom, zero sudden cuts)
+      // 3. Fluid Motion Poster (generous here-and-there & up-and-down drift + breathing zoom, zero sudden cuts)
       if (posterRef?.current) {
-        const panAmpX = playing ? (22 + intensity * 14) * (0.7 + songEnergy * 0.3) : 8;
-        const panAmpY = playing ? (14 + intensity * 10) * (0.7 + songEnergy * 0.3) : 5;
+        const panAmpX = playing ? (46 + intensity * 26) * (0.75 + songEnergy * 0.25) : 18;
+        const panAmpY = playing ? (30 + intensity * 18) * (0.75 + songEnergy * 0.25) : 12;
         const panX =
-          (Math.sin(posterPhase * 0.42) * 0.72 + Math.cos(posterPhase * 0.23) * 0.28) * panAmpX;
+          (Math.sin(posterPhase * 0.48) * 0.7 + Math.cos(posterPhase * 0.29) * 0.3) * panAmpX;
         const panY =
-          (Math.cos(posterPhase * 0.37) * 0.72 + Math.sin(posterPhase * 0.19) * 0.28) * panAmpY;
+          (Math.cos(posterPhase * 0.43) * 0.7 + Math.sin(posterPhase * 0.24) * 0.3) * panAmpY;
 
         // Soft, continuous micro-sway on bass without discontinuous beat-wrap snaps
-        const softSway = playing ? (beatImpulse * 2.4 + smoothLow * 2.0) * songEnergy : 0;
-        const swayX = Math.sin(posterPhase * 2.1) * softSway;
-        const swayY = Math.cos(posterPhase * 1.7) * softSway;
+        const softSway = playing ? (beatImpulse * 5.0 + smoothLow * 4.2) * songEnergy : 0;
+        const swayX = Math.sin(posterPhase * 2.2) * softSway;
+        const swayY = Math.cos(posterPhase * 1.8) * softSway;
 
         const targetX = panX + swayX;
-        const targetY = panY + swayY + (playing ? smoothLow * 4 - smoothHigh * 2.5 : 0);
+        const targetY = panY + swayY + (playing ? smoothLow * 8 - smoothHigh * 5 : 0);
 
-        // Smooth Ken Burns + bass zoom (base 1.10 prevents edge gaps while panning)
-        const breathZoom = Math.sin(posterPhase * 0.34) * 0.032;
+        // Smooth Ken Burns + bass zoom (1.16 base scale keeps edges covered during wide 60px+ pans)
+        const breathZoom = Math.sin(posterPhase * 0.38) * 0.045;
         const targetScale = playing
-          ? 1.1 + breathZoom + smoothLow * 0.048 + beatImpulse * 0.018 * songEnergy - smoothHigh * 0.012
-          : 1.07 + Math.sin(now * 0.00055) * 0.012;
+          ? 1.16 + breathZoom + smoothLow * 0.055 + beatImpulse * 0.022 * songEnergy - smoothHigh * 0.015
+          : 1.12 + Math.sin(now * 0.0006) * 0.018;
 
         const targetFoldX = playing
-          ? Math.sin(posterPhase * 0.45) * (2.2 * songEnergy)
+          ? Math.sin(posterPhase * 0.48) * (3.2 * songEnergy)
           : 0;
         const targetFoldY = playing
-          ? Math.cos(posterPhase * 0.38) * (2.4 * songEnergy)
+          ? Math.cos(posterPhase * 0.41) * (3.6 * songEnergy)
           : 0;
 
-        smoothPosterX += (targetX - smoothPosterX) * 0.045;
-        smoothPosterY += (targetY - smoothPosterY) * 0.045;
-        smoothPosterScale += (targetScale - smoothPosterScale) * 0.05;
-        smoothFoldX += (targetFoldX - smoothFoldX) * 0.045;
-        smoothFoldY += (targetFoldY - smoothFoldY) * 0.045;
+        smoothPosterX += (targetX - smoothPosterX) * 0.055;
+        smoothPosterY += (targetY - smoothPosterY) * 0.055;
+        smoothPosterScale += (targetScale - smoothPosterScale) * 0.055;
+        smoothFoldX += (targetFoldX - smoothFoldX) * 0.05;
+        smoothFoldY += (targetFoldY - smoothFoldY) * 0.05;
 
         posterRef.current.style.transform = isMobileLike
           ? `translate3d(${smoothPosterX.toFixed(2)}px, ${smoothPosterY.toFixed(2)}px, 0) scale(${smoothPosterScale.toFixed(4)})`

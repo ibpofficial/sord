@@ -213,6 +213,36 @@ input:disabled {
   color: var(--ink-primary);
 }
 
+.skip-intro-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 16, 22, 0.56);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease, transform 0.14s ease;
+}
+
+.skip-intro-pill:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.45);
+  transform: translateY(-1px);
+}
+
+.skip-intro-pill.is-on {
+  background: rgba(16, 16, 22, 0.82);
+  box-shadow: 0 0 14px rgba(229, 169, 60, 0.28);
+}
+
 .minimal-trigger {
   display: inline-flex;
   align-items: center;
