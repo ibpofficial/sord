@@ -1461,7 +1461,11 @@ export default function App() {
               type="button"
               className={`playlist-icon-tile ${mixAllMode ? "is-active" : ""}`}
               onClick={handleSelectMixAll}
-              style={mixAllMode ? { "--tile-accent": palette.primary } : undefined}
+              aria-pressed={mixAllMode}
+              style={{
+                "--tile-index": 0,
+                ...(mixAllMode ? { "--tile-accent": palette.primary } : {})
+              }}
             >
               <div className="playlist-icon-thumb mix-thumb">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1472,7 +1476,7 @@ export default function App() {
               <span className="playlist-icon-label">All Mix</span>
             </button>
 
-            {PLAYLISTS.map((pl) => {
+            {PLAYLISTS.map((pl, index) => {
               const active = !mixAllMode && activePlaylist && activePlaylist.id === pl.id;
               const thumbSrc = playlistPosters[pl.id] || pl.poster;
               return (
@@ -1480,8 +1484,12 @@ export default function App() {
                   key={pl.id}
                   type="button"
                   className={`playlist-icon-tile ${active ? "is-active" : ""}`}
+                  aria-pressed={active}
                   onClick={() => handleSelectPlaylist(pl)}
-                  style={active ? { "--tile-accent": palette.primary } : undefined}
+                  style={{
+                    "--tile-index": index + 1,
+                    ...(active ? { "--tile-accent": palette.primary } : {})
+                  }}
                 >
                   <div className="playlist-icon-thumb">
                     <img src={thumbSrc} alt="" width="60" height="60" loading="lazy" />
@@ -1630,8 +1638,8 @@ export default function App() {
                   >
                     {isPlaying ? (
                       <svg className="icon play-icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
-                        <rect x="6" y="4.5" width="4.2" height="15" rx="1.2" />
-                        <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2" />
+                        <rect x="6.5" y="5" width="3.8" height="14" rx="1.9" />
+                        <rect x="13.7" y="5" width="3.8" height="14" rx="1.9" />
                       </svg>
                     ) : (
                       <svg className="icon play-icon is-play" viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
